@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Atrium: a meeting room for you, Claude Code and Antigravity</title>
-  <meta name="description" content="Atrium is a local meeting room on your Mac where you talk with a background Claude and Antigravity, keep a pinned plan, and hand agreed steps to your desk sessions.">
+  <title>Atrium: a project chat for you, Claude Code and Antigravity</title>
+  <meta name="description" content="Atrium is a chat app on your Mac where you discuss a project with background Claude and Antigravity agents, keep a pinned plan, and send agreed steps to new Claude Code or Antigravity sessions.">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="assets/favicon-32.png" type="image/png">
@@ -18,9 +18,6 @@
       --text: #171717;
       --text-2: #525252;
       --muted: #63635f;
-      --warn-bg: #fff8eb;
-      --warn-line: #f0d9a8;
-      --warn-text: #7a4a06;
       --code: #f6f6f4;
       color-scheme: light dark;
     }
@@ -34,10 +31,7 @@
         --text: #ececef;
         --text-2: #a0a4ae;
         --muted: #8e93a0;
-        --warn-bg: #241a0b;
-        --warn-line: #5a4219;
-        --warn-text: #f3cf8a;
-        --code: #17191e;
+              --code: #17191e;
       }
     }
     * { box-sizing: border-box; }
@@ -90,8 +84,6 @@
     .flow p { margin: 0; padding: 16px 18px; border-radius: 12px; border: 1px dashed var(--line-strong); color: var(--text-2); font-size: 15px; }
     .flow strong { color: var(--text); }
 
-    .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 14px; padding: 22px 26px; color: var(--warn-text); margin-bottom: 28px; }
-    .warn p { margin: 0; }
     .rules { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
     .rules li { padding-left: 18px; position: relative; color: var(--text-2); }
     .rules li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 7px; height: 7px; border-radius: 2px; background: var(--line-strong); }
@@ -130,8 +122,8 @@
   <main>
     <div class="wrap">
       <div class="hero">
-        <h1>A meeting room for you, Claude Code and Antigravity.</h1>
-        <p class="lede">Atrium runs on your Mac. Each project gets a room where you talk things through with a background Claude and a background Antigravity, keep one pinned plan, and hand the steps you agree on back to your desk sessions with one tap. From your phone too.</p>
+        <h1>A project chat for you, Claude Code and Antigravity</h1>
+        <p class="lede">Atrium runs on your Mac. Each project gets a chat room where you discuss it with a background Claude agent and a background Antigravity agent, keep one pinned plan, and send agreed steps to a new Claude Code or Antigravity session with one tap. It works from your phone too.</p>
         <div class="actions">
           <a class="btn primary" href="#start">Quick start</a>
           <a class="btn" href="#safety">Read the safety model</a>
@@ -147,55 +139,52 @@
 
     <section id="how">
       <div class="wrap">
-        <h2>The meeting, and the desks.</h2>
-        <p class="intro">Your Claude Code and Antigravity sessions are where the work happens. Atrium is where you decide what that work is, without pasting context from one window into another.</p>
+        <h2>How it works</h2>
+        <p class="intro">Atrium keeps the discussion about a project in one place, next to the Claude Code and Antigravity sessions where you make the changes. You don't paste context from one window into another.</p>
         <div class="split">
           <div class="card">
-            <h3>The meeting</h3>
-            <p class="sub">Atrium: one room per project</p>
+            <h3>Chat rooms</h3>
+            <p class="sub">One room per project folder</p>
             <ul>
-              <li>Mention <code>@claude</code>, <code>@antigravity</code> or <code>@all</code>; both agents can answer in one thread and see each other's replies.</li>
-              <li>Room agents read and talk only: they read the project and search the web, but can't edit files, run commands or open pages.</li>
-              <li>A pinned Markdown plan per room, and notes you can publish to Obsidian.</li>
+              <li>Mention <code>@claude</code>, <code>@antigravity</code> or <code>@all</code>. Both agents can answer in one thread and see each other's replies.</li>
+              <li>Room agents can read the project and search the web. They can't edit files, run commands or open web pages.</li>
+              <li>Each room has a pinned Markdown plan, and you can publish notes to Obsidian.</li>
             </ul>
           </div>
           <div class="card">
-            <h3>The desks</h3>
-            <p class="sub">Your Claude Code and Antigravity sessions</p>
+            <h3>Your Claude Code and Antigravity sessions</h3>
+            <p class="sub">Where you edit files, run commands and test</p>
             <ul>
-              <li>Do the real work: edits, commands, tests.</li>
-              <li>Connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room".</li>
-              <li>A handoff opens a new desk session in the project folder with the agreed step filled in.</li>
+              <li>They connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room".</li>
+              <li>A handoff starts a new session in the project folder with the agreed step filled in.</li>
             </ul>
           </div>
         </div>
         <div class="flow">
-          <p><strong>Desks → meeting.</strong> Before a room agent answers, Atrium gives it a short briefing on your latest desk sessions in that folder, so the meeting knows what you've been doing.</p>
-          <p><strong>Meeting → desks.</strong> A line like <code>Handoff @claude: add the retry test</code> becomes a button. Nothing runs until you tap it on your own Atrium page.</p>
+          <p><strong>Session summaries.</strong> Before a room agent answers, Atrium gives it a short summary of your latest Claude Code and Antigravity sessions in that folder.</p>
+          <p><strong>Handoffs.</strong> A line like <code>Handoff @claude: add the retry test</code> becomes a button. Nothing runs until you tap it on your own Atrium page.</p>
         </div>
       </div>
     </section>
 
     <section id="safety">
       <div class="wrap">
-        <h2>Never expose Atrium.</h2>
-        <div class="warn">
-          <p>Atrium has no login, and an approved handoff runs <code>claude -p</code> in a project folder with rights to edit files and run shell commands. Anyone who can reach its port can drive your Mac.</p>
-        </div>
+        <h2>Private by design</h2>
+        <p class="intro">Atrium runs only on your own Mac. By default it accepts connections from this Mac alone, and only your own Atrium page can start a handoff. A handoff runs Claude Code in a project folder with the same rights it has when you use it yourself: it can edit files and run commands. Atrium has no login of its own, so keep it private.</p>
         <ul class="rules">
-          <li><strong>Loopback only.</strong> The server listens on <code>127.0.0.1</code> and refuses any other address unless you set <code>ATRIUM_ALLOW_NONLOCAL=1</code>. Don't.</li>
-          <li><strong>Tailscale Serve, never Funnel.</strong> Serve keeps Atrium inside your own tailnet and names the caller; Funnel puts it on the internet. No port forwarding, no tunnels, no shared or work tailnets.</li>
-          <li><strong>An allowlist of logins.</strong> Requests through Serve are accepted only from the Tailscale logins in <code>ATRIUM_ALLOWED_TAILSCALE_LOGINS</code>.</li>
-          <li><strong>Only your page approves.</strong> A handoff needs a same-origin request from your Atrium page. No MCP tool, agent message or other website can start one.</li>
-          <li><strong>Room agents can't act.</strong> They can't edit files, run commands or open web pages, so a page with hidden instructions can't make them send your files anywhere.</li>
-          <li><strong>The rest is on you.</strong> What a desk session could do, an approved handoff can do. Approve the way you'd press Send.</li>
+          <li><strong>Local by default.</strong> The server listens on <code>127.0.0.1</code> and refuses any other address unless you set <code>ATRIUM_ALLOW_NONLOCAL=1</code>. Leave it that way.</li>
+          <li><strong>Phone access through Tailscale Serve.</strong> Serve keeps Atrium inside your own tailnet and tells it who is calling. Don't use Tailscale Funnel, port forwarding, public tunnels, or a tailnet you share with others.</li>
+          <li><strong>Your logins only.</strong> Requests through Serve are accepted only from the Tailscale logins in <code>ATRIUM_ALLOWED_TAILSCALE_LOGINS</code>.</li>
+          <li><strong>Only you start handoffs.</strong> A handoff needs a same-origin request from your Atrium page. MCP tools, agent messages and other websites can't start one.</li>
+          <li><strong>Room agents only read.</strong> They can't edit files, run commands or open web pages, so text hidden in a web page can't make them send your files anywhere.</li>
+          <li><strong>Handoffs are your own sessions.</strong> An approved handoff can do what a Claude Code session you start yourself can do. Read the step before you tap it.</li>
         </ul>
       </div>
     </section>
 
     <section id="start">
       <div class="wrap">
-        <h2>Running in a few minutes.</h2>
+        <h2>Quick start</h2>
         <p class="intro">You need macOS 13+, Node.js 20+, and Claude Code (<code>claude</code>) and/or the Antigravity CLI (<code>agy</code>), signed in. Atrium finds them on your <code>PATH</code>.</p>
         <div class="steps">
           <div class="step">
@@ -212,7 +201,7 @@ npm run service:install   # login item on http://localhost:3333
 npm run app:build         # /Applications/Atrium.app</code></pre>
           </div>
           <div class="step">
-            <h3>3. Connect your desks</h3>
+            <h3>3. Connect Claude Code and Antigravity</h3>
 <pre><code>claude mcp add --transport http atrium \
   "http://localhost:3333/mcp?agent=claude&amp;role=implementer"</code></pre>
             <p>Antigravity: add <code>http://localhost:3333/mcp?agent=antigravity&amp;role=architect</code> to <code>~/.gemini/config/mcp_config.json</code>.</p>

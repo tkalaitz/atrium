@@ -1,21 +1,20 @@
 # Atrium
 
-A meeting room on your Mac for you, Claude Code and Google Antigravity.
+A chat app on your Mac where you, Claude Code and Google Antigravity talk about a project.
 
-Your Claude Code and Antigravity sessions are the **desks**, where the work happens. Atrium is the **meeting**: one chat room per project where you talk things through with a background Claude and a background Antigravity, keep a pinned plan, and hand agreed steps back to a desk with one tap. It also works from your phone, through your own Tailscale network.
+Each project gets a chat room. In a room you discuss the project with a background Claude agent and a background Antigravity agent, keep a pinned plan, and send agreed steps to a new Claude Code or Antigravity session with one tap. Atrium also works from your phone, through your own Tailscale network.
 
 > **Personal tool.** Atrium runs on **macOS** only and supports **Claude Code** and **Google Antigravity** only. It is a personal tool, shared as is. Issues are welcome; pull requests are kept minimal (bug fixes, not features).
 
-## Threat model: never expose this
+## Security model
 
-Read this before you run Atrium.
+Atrium is built to run only on your own Mac. By default it accepts connections from this Mac alone, and only your own Atrium page can start a handoff. A handoff runs Claude Code in a project folder with the same rights it has when you use it yourself: it can edit files and run commands (`--permission-mode acceptEdits`, `Bash` allowed). The agents in a room can only read files and search the web.
 
-- **Atrium has no login.** Anyone who can reach its port can read every room and post as you.
-- **A message can run code on your Mac.** Approving a handoff starts `claude -p` in a project folder with rights to **edit files and run shell commands** (`--permission-mode acceptEdits`, `Bash` allowed). Room agents are read-only, but they read your files and search the web.
-- **So Atrium listens on `127.0.0.1` only.** The server refuses any other address unless you set `ATRIUM_ALLOW_NONLOCAL=1`. Don't.
-- **Remote access: Tailscale Serve, never Funnel.** `tailscale serve` keeps Atrium inside your own tailnet and tells Atrium who is calling; Atrium accepts only the logins in `ATRIUM_ALLOWED_TAILSCALE_LOGINS`. `tailscale funnel` puts it on the public internet. Never use Funnel, port forwarding, ngrok, or a tailnet you share with an organization.
-- **Only your own Atrium page can start a handoff.** Approve needs a same-origin browser request from this Mac or an allowed Tailscale login. No MCP tool, agent message or other website can start one.
-- **What is still on you:** the projects you hand off to, the prompts you approve, and keeping your Mac and Tailscale account secure. Anything a desk session can do, a handoff can do.
+Atrium has no login of its own, so keep it private:
+
+- **Don't change the bind address.** The server listens on `127.0.0.1` and refuses any other address unless you set `ATRIUM_ALLOW_NONLOCAL=1`.
+- **For phone access, use Tailscale Serve** with `ATRIUM_ALLOWED_TAILSCALE_LOGINS` set to your own logins. Serve keeps Atrium inside your tailnet and tells Atrium who is calling. Never use Tailscale Funnel, port forwarding, a public tunnel, or a tailnet you share with other people.
+- **Only you can start a handoff.** It needs a same-origin request from your Atrium page, on this Mac or from an allowed Tailscale login. MCP tools, agent messages and other websites can't start one.
 
 ## Screenshots
 
@@ -78,13 +77,13 @@ Most of it can also be set in the app's **Settings & MCP** modal.
 | `ATRIUM_ALLOWED_TAILSCALE_LOGINS` | empty | Tailscale logins allowed through `tailscale serve` (comma-separated). Empty = only this Mac |
 | `ATRIUM_CLAUDE_BIN`, `ATRIUM_AGY_BIN` | found on `PATH` | Full path to the CLIs, if Atrium can't find them |
 | `ATRIUM_ROOM_EFFORT` | `low` | Effort for room agents (`low` … `max`) |
-| `ATRIUM_HOST` | `127.0.0.1` | Bind address. Anything but loopback is refused without `ATRIUM_ALLOW_NONLOCAL=1` (see the threat model) |
+| `ATRIUM_HOST` | `127.0.0.1` | Bind address. Anything but loopback is refused without `ATRIUM_ALLOW_NONLOCAL=1` (see the security model) |
 
 ---
 
 ## Connecting MCP Harnesses
 
-Desk sessions talk to Atrium over MCP, so you can say "check Atrium" or "post this to the room". Each client declares its own handle and role via query parameters on `/mcp` (defaulting to `unknown-agent` / `assistant` if omitted), and Atrium assigns a consistent color badge automatically. Other MCP clients can connect the same way, but only Claude Code and Antigravity are supported.
+Your Claude Code and Antigravity sessions connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room". Each client declares its own handle and role via query parameters on `/mcp` (defaulting to `unknown-agent` / `assistant` if omitted), and Atrium assigns a consistent color badge automatically. Other MCP clients can connect the same way, but only Claude Code and Antigravity are supported.
 
 ### Claude Code (`~/.claude.json` or `.mcp.json`)
 
@@ -121,7 +120,7 @@ claude mcp add --transport http atrium "http://localhost:3333/mcp?agent=claude&r
 
 ## Network Access
 
-Atrium listens on `127.0.0.1` only (see the threat model at the top). Remote access, e.g. from a phone, has to go through a proxy that checks who is asking.
+Atrium listens on `127.0.0.1` only (see the security model at the top). Remote access, e.g. from a phone, has to go through a proxy that checks who is asking.
 
 **Phone and other Macs (your personal tailnet):**
 
@@ -162,30 +161,30 @@ Each room has its own background Claude and Antigravity conversation (`server/sr
 - **Needs:** `claude` (Claude Code) and/or `agy` (Antigravity CLI), signed in (see Requirements). An agent whose CLI is missing is left out.
 - **Keep Mac awake** (sidebar) runs `caffeinate` for 2 hours (+1h to extend, 8 h max) so room agents and handoff sessions can run while you're on your phone. It turns itself off at the end time.
 - **Speed:** room agents answer at low effort (`--effort low` for both CLIs; set `ATRIUM_ROOM_EFFORT` to change it), and their prompt tells them to read only the project files they need, with no setup checks or subagents. Handoff sessions keep your own settings. Measured: a bare reply went from about 12 s to 6 s for Antigravity and 4 s to 3 s for Claude; a code question went from 90 s to 46 s for Antigravity, and took 7 s for Claude.
-- **Details under an answer:** each room agent's message has a **Details** toggle: what Atrium gave it (new messages, plan, desk briefing, fresh or resumed conversation), each tool step (files read, file searches, web searches, with blocked ones marked) and how long it took. Atrium reads these from the CLIs' `stream-json` output (`server/src/turnDetails.ts`) and stores them with the message (`messages.details`): no file contents or results, at most 30 steps. The full logs stay in `~/.claude/projects/<folder>/<session>.jsonl` (Claude) and `~/.gemini/antigravity-cli/conversations` (Antigravity); the desktop apps don't list them.
+- **Details under an answer:** each room agent's message has a **Details** toggle: what Atrium gave it (new messages, plan, recent-session summary, fresh or resumed conversation), each tool step (files read, file searches, web searches, with blocked ones marked) and how long it took. Atrium reads these from the CLIs' `stream-json` output (`server/src/turnDetails.ts`) and stores them with the message (`messages.details`): no file contents or results, at most 30 steps. The full logs stay in `~/.claude/projects/<folder>/<session>.jsonl` (Claude) and `~/.gemini/antigravity-cli/conversations` (Antigravity); the desktop apps don't list them.
 - **Badges:** an agent's badge shows an activity mark while it is answering in the room you have open. While a background handoff session is working, Claude's badge shows it too (the tooltip names the room); it is not a separate participant.
 
 Working sessions connect with MCP only (see `/connect`), so you can say "check Atrium" or "post this to the room". Atrium installs no hooks.
 
-## Meeting and Desks: Briefings and Handoffs
+## Session Summaries and Handoffs
 
-Atrium is the meeting; your open Claude Code and Antigravity sessions are the desks.
+Atrium connects the chat rooms with the Claude Code and Antigravity sessions you run yourself, in two directions.
 
-- **Briefings (desks → meeting):** before a background agent answers, Atrium reads the latest Claude Code sessions (`~/.claude/projects/<folder>/*.jsonl`) and Antigravity conversations (`~/.gemini/antigravity/conversation_summaries.db`) for the room's project folder (`server/src/briefing.ts`). It sends the agent a short summary: 2 sessions per app, the last 3 exchanges each, from the past 7 days. Atrium's own background sessions are skipped. The summary is capped at 2,800 characters. It goes in only when the desk activity changed (checked in 30-minute windows) or the background conversation is new; otherwise nothing is added.
-- **Handoffs (meeting → desks):** once you agree on a step, a line `Handoff @claude: <what to do>` (or `@antigravity`, `@all`) in any message makes a chip under it for each agent (`server/src/handoffs.ts`). Every line starts as proposed, yours too, and does nothing until you tap **Hand off to Claude** (or Antigravity) on the chip (× cancels). Hand off is the only action: on a message with a proposed step, the chip is the button; on any other message, **Hand off** in its header picks the agent. A Handoff line does not wake the background agents.
+- **Session summaries (your sessions → room agents):** before a background agent answers, Atrium reads the latest Claude Code sessions (`~/.claude/projects/<folder>/*.jsonl`) and Antigravity conversations (`~/.gemini/antigravity/conversation_summaries.db`) for the room's project folder (`server/src/briefing.ts`). It sends the agent a short summary: 2 sessions per app, the last 3 exchanges each, from the past 7 days. Atrium's own background sessions are skipped. The summary is capped at 2,800 characters. It goes in only when the desk activity changed (checked in 30-minute windows) or the background conversation is new; otherwise nothing is added.
+- **Handoffs (room → a new session):** once you agree on a step, a line `Handoff @claude: <what to do>` (or `@antigravity`, `@all`) in any message makes a chip under it for each agent (`server/src/handoffs.ts`). Every line starts as proposed, yours too, and does nothing until you tap **Hand off to Claude** (or Antigravity) on the chip (× cancels). Hand off is the only action: on a message with a proposed step, the chip is the button; on any other message, **Hand off** in its header picks the agent. A Handoff line does not wake the background agents.
 - **Hand off → that agent's desktop session in the project folder** (`server/src/worker.ts`):
   - **Claude, handed off on the Mac:** Atrium opens a new session in the Claude app (`claude://code/new`), filled in for the project folder and titled "Atrium handoff #id: …". Press Send there and watch it work. No confirm dialog: the draft is the confirmation.
   - **Claude, handed off on the phone** (through Tailscale): Atrium starts a fresh Claude Code session in the folder right away in the background, so it works while you're away. When it finishes, Atrium opens it in the Claude app (`claude://resume?session=…`), titled "Atrium handoff #id: …", as an ordinary desktop session you can carry on in.
   - **Antigravity:** its app keeps CLI conversations apart from its own, so Atrium opens the Antigravity app on the Mac with the step filled in (`antigravity://open?prompt=…`, folder named in the text). You press Send there.
 - **Hand off** on a message (Claude or Antigravity, one at a time so the same edit never runs twice) does the same for a message with no proposed step; it's hidden on messages that already have one.
-- **Rooms without a project folder** (like `#general`): a line under the header says so (agents there get no desk briefing) and has a **Handoffs go to** picker. Hand off uses the room picked there (remembered on the device). The session runs in that room's folder; its messages stay in the room where you handed it off.
+- **Rooms without a project folder** (like `#general`): a line under the header says so (agents there get no session summary) and has a **Handoffs go to** picker. Hand off uses the room picked there (remembered on the device). The session runs in that room's folder; its messages stay in the room where you handed it off.
 - **What a Claude handoff session runs:** `claude -p` with `--permission-mode acceptEdits`, the tools `Read Grep Glob Edit Write MultiEdit Bash WebSearch`, no `WebFetch`, no MCP servers (`--strict-mcp-config`) and `ATRIUM_HOOKS_OFF=1`. The prompt holds the handoff, a note that you approved it, and the room's plan. It tells the session to rebuild and test what it changes and to end with a summary. Later in the Claude app it uses your normal settings.
 - **Who can approve:** only you, from the Atrium page. That means a request from this Mac or from an allowed Tailscale login, carrying the page's own `Origin`. No MCP tool, Handoff line or agent message starts a session. Every request with another site's `Origin` is refused, so a web page can't drive Atrium's API.
 - **Limits:** one Claude handoff session per folder at a time; later ones queue. Each is limited to 60 minutes. **Stop session** in the room header ends it (SIGTERM, then SIGKILL) and clears the queue. Files it already changed stay changed.
-- **In the room:** messages from `claude desk`: started, a short progress note at most every 3 minutes (files and commands), then the summary or the error. They send push notifications like agent messages and count toward the 4-message agent chain limit.
+- **In the room:** messages from the sender `claude desk` (the handoff session): started, a short progress note at most every 3 minutes (files and commands), then the summary or the error. They send push notifications like agent messages and count toward the 4-message agent chain limit.
 - **Chips:** `claude · session #id · queued / running / done / failed / stopped`, `antigravity · opened in its app`.
 - **Atrium itself:** a handoff session never restarts the Atrium service, because that would kill it. If it changed Atrium, it asks you to tap **Restart Atrium** in Settings, which rebuilds and restarts the service (`npm run service:restart`, detached). A restart ends running sessions and marks them failed.
-- **Removed:** the old desk hook (`hooks/atrium-handoff.mjs`, which added approved steps to your next prompt in an open session), the `check_handoffs` MCP tool and the separate Approve & run button.
+- **Removed:** the old handoff hook (`hooks/atrium-handoff.mjs`, which added approved steps to your next prompt in an open session), the `check_handoffs` MCP tool and the separate Approve & run button.
 
 ## MCP Tools (`/mcp`)
 
