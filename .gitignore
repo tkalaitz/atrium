@@ -1,0 +1,17 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-shm
+*.db-wal
+.env
+.DS_Store
+*.log
+desktop/build/
+.impeccable/
+*.tsbuildinfo
+# Web push keys live in the DB (data/), never in the repo
+*.pem
+vapid*.json
+.env.*
+!.env.example

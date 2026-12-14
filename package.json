@@ -1,0 +1,33 @@
+{
+  "name": "atrium",
+  "version": "0.1.0",
+  "description": "Local-first shared workspace and MCP server for humans and AI coding harnesses",
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,cyan \"npm run dev --workspace=server\" \"npm run dev --workspace=web\"",
+    "build": "npm run build --workspace=server && npm run build --workspace=web",
+    "start": "npm run start --workspace=server",
+    "typecheck": "npm run typecheck --workspace=server && npm run typecheck --workspace=web",
+    "service:install": "./scripts/install-service.sh",
+    "service:uninstall": "./scripts/install-service.sh uninstall",
+    "service:restart": "npm run build && launchctl kickstart -k gui/$(id -u)/com.atrium.server",
+    "service:logs": "tail -f ~/Library/Logs/Atrium/server.log",
+    "service:stop": "launchctl bootout gui/$(id -u)/com.atrium.server",
+    "service:start": "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.atrium.server.plist",
+    "app:build": "./scripts/build-mac-app.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atrium: a meeting room for you, Claude Code and Antigravity</title>
+  <meta name="description" content="Atrium is a local meeting room on your Mac where you talk with a background Claude and Antigravity, keep a pinned plan, and hand agreed steps to your desk sessions.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="assets/favicon-32.png" type="image/png">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --panel: #f7f7f5;
+      --subtle: #f1f1ee;
+      --line: #e5e5e1;
+      --line-strong: #d1d1cb;
+      --text: #171717;
+      --text-2: #525252;
+      --muted: #63635f;
+      --warn-bg: #fff8eb;
+      --warn-line: #f0d9a8;
+      --warn-text: #7a4a06;
+      --code: #f6f6f4;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111215;
+        --panel: #16181c;
+        --subtle: #1d2026;
+        --line: #262930;
+        --line-strong: #363a44;
+        --text: #ececef;
+        --text-2: #a0a4ae;
+        --muted: #8e93a0;
+        --warn-bg: #241a0b;
+        --warn-line: #5a4219;
+        --warn-text: #f3cf8a;
+        --code: #17191e;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+    a:hover { text-decoration-color: currentColor; }
+    a:focus-visible { outline: 2px solid #3b82f6; outline-offset: 3px; border-radius: 3px; }
+    code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.86em; }
+    code { background: var(--code); border: 1px solid var(--line); border-radius: 5px; padding: 0.08em 0.35em; }
+    pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; overflow-x: auto; line-height: 1.55; margin: 0; }
+    pre code { background: none; border: 0; padding: 0; font-size: 1em; }
+
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    header.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    nav a { color: var(--text-2); text-decoration: none; margin-left: 22px; font-size: 15px; }
+    nav a:hover { color: var(--text); }
+
+    .hero { padding: 56px 0 40px; max-width: 760px; }
+    h1 { font-size: clamp(34px, 5.4vw, 54px); line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 20px; font-weight: 650; text-wrap: balance; }
+    .lede { font-size: 20px; color: var(--text-2); margin: 0 0 28px; text-wrap: pretty; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 9px; font-size: 15px; font-weight: 550; text-decoration: none; border: 1px solid var(--line-strong); }
+    .btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+    .scope { margin-top: 22px; font-size: 14px; color: var(--muted); }
+
+    .shots { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: end; padding: 16px 0 72px; }
+    .shots img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); }
+    .shots .phone { width: 190px; border-radius: 28px; }
+
+    section { padding: 64px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: 28px; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 12px; font-weight: 650; }
+    .kicker { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; }
+    .intro { color: var(--text-2); max-width: 680px; margin: 0 0 36px; }
+
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 26px 26px 22px; }
+    .card h3 { margin: 0 0 4px; font-size: 19px; letter-spacing: -0.01em; }
+    .card .sub { margin: 0 0 14px; color: var(--muted); font-size: 15px; }
+    .card ul { margin: 0; padding-left: 18px; color: var(--text-2); }
+    .card li { margin: 6px 0; }
+    .flow { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .flow p { margin: 0; padding: 16px 18px; border-radius: 12px; border: 1px dashed var(--line-strong); color: var(--text-2); font-size: 15px; }
+    .flow strong { color: var(--text); }
+
+    .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 14px; padding: 22px 26px; color: var(--warn-text); margin-bottom: 28px; }
+    .warn p { margin: 0; }
+    .rules { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; }
+    .rules li { padding-left: 18px; position: relative; color: var(--text-2); }
+    .rules li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 7px; height: 7px; border-radius: 2px; background: var(--line-strong); }
+    .rules strong { color: var(--text); }
+
+    .steps { display: grid; gap: 22px; max-width: 760px; }
+    .step h3 { font-size: 16px; margin: 0 0 8px; }
+    .step p { margin: 0 0 10px; color: var(--text-2); font-size: 15px; }
+
+    footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+    @media (max-width: 760px) {
+      body { font-size: 16px; }
+      nav a:not(:last-child) { display: none; }
+      .hero { padding-top: 28px; }
+      .lede { font-size: 18px; }
+      .shots { grid-template-columns: 1fr; justify-items: center; }
+      .shots .phone { width: 170px; }
+      .split, .flow, .rules { grid-template-columns: 1fr; }
+      section { padding: 48px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap top">
+    <a class="brand" href="./"><img src="assets/icon.png" alt="" width="28" height="28">Atrium</a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#safety">Safety</a>
+      <a href="#start">Quick start</a>
+      <a href="https://github.com/tkalaitz/atrium">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>A meeting room for you, Claude Code and Antigravity.</h1>
+        <p class="lede">Atrium runs on your Mac. Each project gets a room where you talk things through with a background Claude and a background Antigravity, keep one pinned plan, and hand the steps you agree on back to your desk sessions with one tap. From your phone too.</p>
+        <div class="actions">
+          <a class="btn primary" href="#start">Quick start</a>
+          <a class="btn" href="#safety">Read the safety model</a>
+        </div>
+        <p class="scope">macOS only · Claude Code and Google Antigravity only · personal tool, PRs kept minimal · MIT</p>
+      </div>
+
+      <div class="shots">
+        <img src="screenshots/desktop.svg" alt="Atrium on the desktop: rooms in the sidebar, a project room with Claude and Antigravity, and the pinned plan" width="1440" height="900">
+        <img class="phone" src="screenshots/iphone.svg" alt="Atrium on an iPhone Home Screen" width="390" height="844">
+      </div>
+    </div>
+
+    <section id="how">
+      <div class="wrap">
+        <p class="kicker">How it works</p>
+        <h2>The meeting, and the desks.</h2>
+        <p class="intro">Your Claude Code and Antigravity sessions are where the work happens. Atrium is where you decide what that work is, without pasting context from one window into another.</p>
+        <div class="split">
+          <div class="card">
+            <h3>The meeting</h3>
+            <p class="sub">Atrium: one room per project</p>
+            <ul>
+              <li>Mention <code>@claude</code>, <code>@antigravity</code> or <code>@all</code>; both agents can answer in one thread and see each other's replies.</li>
+              <li>Room agents read and talk only: they read the project and search the web, but can't edit files, run commands or open pages.</li>
+              <li>A pinned Markdown plan per room, and notes you can publish to Obsidian.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>The desks</h3>
+            <p class="sub">Your Claude Code and Antigravity sessions</p>
+            <ul>
+              <li>Do the real work: edits, commands, tests.</li>
+              <li>Connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room".</li>
+              <li>A handoff opens a new desk session in the project folder with the agreed step filled in.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="flow">
+          <p><strong>Desks → meeting.</strong> Before a room agent answers, Atrium gives it a short briefing on your latest desk sessions in that folder, so the meeting knows what you've been doing.</p>
+          <p><strong>Meeting → desks.</strong> A line like <code>Handoff @claude: add the retry test</code> becomes a button. Nothing runs until you tap it on your own Atrium page.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="safety">
+      <div class="wrap">
+        <p class="kicker">Safety model</p>
+        <h2>Never expose Atrium.</h2>
+        <div class="warn">
+          <p>Atrium has no login, and an approved handoff runs <code>claude -p</code> in a project folder with rights to edit files and run shell commands. Anyone who can reach its port can drive your Mac.</p>
+        </div>
+        <ul class="rules">
+          <li><strong>Loopback only.</strong> The server listens on <code>127.0.0.1</code> and refuses any other address unless you set <code>ATRIUM_ALLOW_NONLOCAL=1</code>. Don't.</li>
+          <li><strong>Tailscale Serve, never Funnel.</strong> Serve keeps Atrium inside your own tailnet and names the caller; Funnel puts it on the internet. No port forwarding, no tunnels, no shared or work tailnets.</li>
+          <li><strong>An allowlist of logins.</strong> Requests through Serve are accepted only from the Tailscale logins in <code>ATRIUM_ALLOWED_TAILSCALE_LOGINS</code>.</li>
+          <li><strong>Only your page approves.</strong> A handoff needs a same-origin request from your Atrium page. No MCP tool, agent message or other website can start one.</li>
+          <li><strong>Room agents can't act.</strong> They can't edit files, run commands or open web pages, so a page with hidden instructions can't make them send your files anywhere.</li>
+          <li><strong>The rest is on you.</strong> What a desk session could do, an approved handoff can do. Approve the way you'd press Send.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="wrap">
+        <p class="kicker">Quick start</p>
+        <h2>Running in a few minutes.</h2>
+        <p class="intro">You need macOS 13+, Node.js 20+, and Claude Code (<code>claude</code>) and/or the Antigravity CLI (<code>agy</code>), signed in. Atrium finds them on your <code>PATH</code>.</p>
+        <div class="steps">
+          <div class="step">
+            <h3>1. Install and run</h3>
+<pre><code>git clone https://github.com/tkalaitz/atrium.git &amp;&amp; cd atrium
+npm install
+cp .env.example .env
+npm run dev          # http://localhost:5173</code></pre>
+          </div>
+          <div class="step">
+            <h3>2. Keep it running, add the Mac app</h3>
+<pre><code>npm run build
+npm run service:install   # login item on http://localhost:3333
+npm run app:build         # /Applications/Atrium.app</code></pre>
+          </div>
+          <div class="step">
+            <h3>3. Connect your desks</h3>
+<pre><code>claude mcp add --transport http atrium \
+  "http://localhost:3333/mcp?agent=claude&amp;role=implementer"</code></pre>
+            <p>Antigravity: add <code>http://localhost:3333/mcp?agent=antigravity&amp;role=architect</code> to <code>~/.gemini/config/mcp_config.json</code>.</p>
+          </div>
+          <div class="step">
+            <h3>4. Optional: your phone</h3>
+<pre><code>tailscale serve --bg --https=443 3333   # never funnel</code></pre>
+            <p>Set <code>ATRIUM_ALLOWED_TAILSCALE_LOGINS</code> to your login, open the tailnet URL in Safari, and Add to Home Screen for notifications.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Atrium · MIT License · No trackers, no analytics, no external requests.</span>
+      <a href="https://github.com/tkalaitz/atrium">Source and README</a>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,230 @@
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { personRef } from './config.js';
+import { db } from './db.js';
+
+/*
+ * Briefings: what's been happening at the person's desks (their Claude Code and
+ * Antigravity app sessions) in a project folder, for Atrium's background
+ * agents. Read-only, small, and only sent when it changed.
+ *
+ * Size budget, on purpose: the 2 latest sessions per app, the last 3
+ * exchanges of each, each message cut to MSG_CHARS, the whole briefing cut to
+ * MAX_CHARS (about 700 tokens). Tool calls and their output are left out.
+ *
+ * Antigravity's conversation index is internal to the app and undocumented.
+ * If its format changes, that part is skipped silently.
+ */
+
+const HOME = homedir();
+const SESSIONS_PER_APP = 2;
+const TURNS_PER_SESSION = 3;
+const MSG_CHARS = 280;
+const MAX_CHARS = 2800;
+const RECENT_DAYS = 7;
+const TAIL_BYTES = 400_000;
+
+interface Turn {
+  who: 'human' | 'agent';
+  text: string;
+}
+
+interface SessionDigest {
+  app: 'Claude' | 'Antigravity';
+  id: string;
+  title: string;
+  modified: number;
+  turns: Turn[];
+}
+
+function squash(text: string, max = MSG_CHARS): string {
+  const flat = text
+    .replace(/```[\s\S]*?```/g, '[code]')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // keep link text, drop the URL
+    .replace(/<[a-z-]+>[\s\S]*?<\/[a-z-]+>/gi, ' ') // injected tags (system reminders etc.)
+    .replace(/\s+/g, ' ')
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code: ~/.claude/projects/<folder key>/<session id>.jsonl
+// ---------------------------------------------------------------------------
+
+function claudeFolderKey(folder: string): string {
+  return folder.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+function readTail(file: string, bytes: number): string {
+  const size = statSync(file).size;
+  const start = Math.max(0, size - bytes);
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function userText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  if (content.some((b) => b?.type === 'tool_result')) return '';
+  return content.filter((b) => b?.type === 'text').map((b) => b.text).join(' ');
+}
+
+function assistantText(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b?.type === 'text').map((b) => b.text).join(' ');
+}
+
+function claudeSessions(folder: string, skipIds: Set<string>): SessionDigest[] {
+  const root = path.join(HOME, '.claude', 'projects');
+  const key = claudeFolderKey(folder);
+  if (!existsSync(root)) return [];
+  const cutoff = Date.now() - RECENT_DAYS * 86_400_000;
+  const files: Array<{ file: string; id: string; mtime: number }> = [];
+  for (const dir of readdirSync(root)) {
+    // the folder itself, plus its Claude worktrees
+    if (dir !== key && !dir.startsWith(`${key}--claude-worktrees-`)) continue;
+    const full = path.join(root, dir);
+    for (const name of readdirSync(full)) {
+      if (!name.endsWith('.jsonl')) continue;
+      const id = name.slice(0, -6);
+      if (skipIds.has(id)) continue;
+      const file = path.join(full, name);
+      const mtime = statSync(file).mtimeMs;
+      if (mtime >= cutoff) files.push({ file, id, mtime });
+    }
+  }
+  files.sort((a, b) => b.mtime - a.mtime);
+
+  const out: SessionDigest[] = [];
+  for (const f of files) {
+    if (out.length >= SESSIONS_PER_APP) break;
+    let title = '';
+    const turns: Turn[] = [];
+    for (const line of readTail(f.file, TAIL_BYTES).split('\n')) {
+      if (!line) continue;
+      let d: Record<string, unknown>;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (d.type === 'custom-title' && typeof d.customTitle === 'string') title = d.customTitle;
+      if (d.type === 'summary' && typeof d.summary === 'string' && !title) title = d.summary;
+      if (d.isSidechain || d.isMeta) continue;
+      const msg = d.message as { content?: unknown } | undefined;
+      if (d.type === 'user') {
+        const t = userText(msg?.content);
+        if (t && !t.startsWith('<') && !t.startsWith('[Request interrupted')) turns.push({ who: 'human', text: t });
+      } else if (d.type === 'assistant') {
+        const t = assistantText(msg?.content);
+        if (!t) continue;
+        // keep only the last text of a run of assistant steps
+        const last = turns[turns.length - 1];
+        if (last?.who === 'agent') last.text = t;
+        else turns.push({ who: 'agent', text: t });
+      }
+    }
+    // Headless sessions started by Atrium itself are the meeting, not a desk
+    if (turns[0]?.text.includes('in Atrium, a chat room') || turns[0]?.text.startsWith('You are an Atrium worker.') || turns[0]?.text.startsWith('Atrium handoff #')) continue; // Atrium's own runs, not desks
+    if (turns.length === 0) continue;
+    out.push({ app: 'Claude', id: f.id, title, modified: f.mtime, turns: turns.slice(-TURNS_PER_SESSION * 2) });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Antigravity app: ~/.gemini/antigravity/conversation_summaries.db
+// ---------------------------------------------------------------------------
+
+function antigravitySessions(folder: string): SessionDigest[] {
+  const file = path.join(HOME, '.gemini', 'antigravity', 'conversation_summaries.db');
+  if (!existsSync(file)) return [];
+  let ag: Database.Database | null = null;
+  try {
+    ag = new Database(file, { readonly: true, fileMustExist: true });
+    const uri = JSON.stringify(`file://${folder}`);
+    const rows = ag
+      .prepare(
+        `SELECT conversation_id AS id, title, last_modified_time AS modified
+         FROM conversation_summaries
+         WHERE instr(workspace_uris, ?) > 0 AND killed = 0 AND nesting_depth = 0
+         ORDER BY last_modified_time DESC LIMIT ?`,
+      )
+      .all(uri, SESSIONS_PER_APP) as Array<{ id: string; title: string; modified: string }>;
+    const out: SessionDigest[] = [];
+    for (const r of rows) {
+      const modified = Date.parse(r.modified);
+      if (!(modified >= Date.now() - RECENT_DAYS * 86_400_000)) continue;
+      const chunk = ag
+        .prepare(
+          `SELECT c13 AS user_body, c14 AS agent_body FROM conversations_fts_content
+           WHERE c0 = ? ORDER BY CAST(c1 AS INTEGER) DESC LIMIT 1`,
+        )
+        .get(r.id) as { user_body: string | null; agent_body: string | null } | undefined;
+      const turns: Turn[] = [];
+      const lastLines = (s: string | null | undefined, n: number) =>
+        (s ?? '').split('\n').map((x) => x.trim()).filter(Boolean).slice(-n).join(' ');
+      if (chunk?.user_body) turns.push({ who: 'human', text: lastLines(chunk.user_body, 4) });
+      if (chunk?.agent_body) turns.push({ who: 'agent', text: lastLines(chunk.agent_body, 6) });
+      if (turns.length) out.push({ app: 'Antigravity', id: r.id, title: r.title, modified, turns });
+    }
+    return out;
+  } catch (err) {
+    console.warn('[Atrium briefing] Antigravity history unreadable:', (err as Error).message);
+    return [];
+  } finally {
+    ag?.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+function ago(ms: number): string {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+
+export interface Briefing {
+  /** Changes whenever any included session changes. */
+  fingerprint: string;
+  text: string;
+}
+
+/** Recent desk sessions in this folder, or null if there are none. */
+export function buildBriefing(folder: string, skipClaudeIds: Set<string>): Briefing | null {
+  const sessions = [...claudeSessions(folder, skipClaudeIds), ...antigravitySessions(folder)];
+  if (sessions.length === 0) return null;
+  // 30-minute buckets: a desk session in active use counts as changed at most
+  // every half hour, so the meeting isn't re-briefed on every turn
+  const fingerprint = sessions.map((s) => `${s.app}:${s.id}:${Math.floor(s.modified / 1_800_000)}`).join('|');
+  const p = personRef();
+  const person = p.charAt(0).toUpperCase() + p.slice(1);
+  let text = sessions
+    .map((s) => {
+      const head = `${s.app} session "${s.title || 'untitled'}" (${ago(s.modified)})`;
+      const body = s.turns.map((t) => `  ${t.who === 'human' ? person : s.app}: ${squash(t.text)}`).join('\n');
+      return `${head}\n${body}`;
+    })
+    .join('\n\n');
+  if (text.length > MAX_CHARS) text = `${text.slice(0, MAX_CHARS - 1)}…`;
+  return { fingerprint, text };
+}
+
+/** Claude session ids Atrium itself runs (the meeting), to leave out. */
+export function atriumClaudeSessionIds(): Set<string> {
+  const rows = db
+    .prepare("SELECT session_id FROM runner_sessions WHERE agent = 'claude' AND session_id IS NOT NULL")
+    .all() as Array<{ session_id: string }>;
+  return new Set(rows.map((r) => r.session_id));
+}

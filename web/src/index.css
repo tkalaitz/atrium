@@ -1,0 +1,303 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #ffffff;
+  --bg-panel: #f7f7f5;
+  --bg-subtle: #f1f1ee;
+  --bg-hover: #eaeae6;
+  --bg-elevated: #ffffff;
+  --border-subtle: #e5e5e1;
+  --border-strong: #d1d1cb;
+  --text-primary: #171717;
+  --text-secondary: #525252;
+  --text-muted: #63635f;
+  --border-input: #8a8a85;
+  --success-text: #047857;
+  --accent: #18181b;
+  --accent-fg: #ffffff;
+  --ring-focus: #3b82f6;
+  --code-bg: #f6f6f4;
+  --selection-bg: rgba(59, 130, 246, 0.18);
+  color-scheme: light;
+}
+
+.dark {
+  --bg-canvas: #111215;
+  --bg-panel: #16181c;
+  --bg-subtle: #1d2026;
+  --bg-hover: #242830;
+  --bg-elevated: #191b20;
+  --border-subtle: #262930;
+  --border-strong: #363a44;
+  --text-primary: #ececef;
+  --text-secondary: #a0a4ae;
+  --text-muted: #8e93a0;
+  --border-input: #666b77;
+  --success-text: #10b981;
+  --accent: #ececef;
+  --accent-fg: #111215;
+  --ring-focus: #60a5fa;
+  --code-bg: #17191e;
+  --selection-bg: rgba(96, 165, 250, 0.26);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--ring-focus);
+}
+
+::selection {
+  background-color: var(--selection-bg);
+  color: var(--text-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring-focus);
+  outline-offset: 2px;
+}
+
+/*
+ * Touch screens: give small controls a 44 px tap area (Apple's guideline)
+ * without changing how they look. An invisible ::after box grows the hit area
+ * around each control; controls that already have a position keep it.
+ */
+@media (pointer: coarse) {
+  :where(button, a[href], [role='button'], label:has(> input[type='checkbox'])):not(
+      .absolute,
+      .fixed,
+      .sticky
+    ) {
+    position: relative;
+  }
+  :where(button, a[href], [role='button'], label:has(> input[type='checkbox']))::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Markdown Typography & Syntax Highlighting */
+.atrium-markdown {
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.62;
+  max-width: 72ch;
+  overflow-wrap: break-word;
+}
+
+.atrium-markdown > *:first-child {
+  margin-top: 0;
+}
+
+.atrium-markdown > *:last-child {
+  margin-bottom: 0;
+}
+
+.atrium-markdown h1,
+.atrium-markdown h2,
+.atrium-markdown h3,
+.atrium-markdown h4 {
+  color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.atrium-markdown h1 {
+  font-size: 1.25rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.atrium-markdown h2 {
+  font-size: 1.075rem;
+  margin: 1.15rem 0 0.45rem;
+}
+
+.atrium-markdown h3 {
+  font-size: 0.975rem;
+  margin: 0.95rem 0 0.35rem;
+}
+
+.atrium-markdown p {
+  margin: 0.55rem 0;
+}
+
+.atrium-markdown ul,
+.atrium-markdown ol {
+  margin: 0.55rem 0;
+  padding-left: 1.35rem;
+}
+
+.atrium-markdown ul {
+  list-style-type: disc;
+}
+
+.atrium-markdown ol {
+  list-style-type: decimal;
+}
+
+.atrium-markdown li {
+  margin: 0.22rem 0;
+}
+
+.atrium-markdown li > p {
+  margin: 0.2rem 0;
+}
+
+.atrium-markdown a {
+  color: var(--ring-focus);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.atrium-markdown blockquote {
+  margin: 0.65rem 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+
+.atrium-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1rem 0;
+}
+
+.atrium-markdown :not(pre) > code {
+  font-family: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo,
+    Monaco, Consolas, monospace;
+  font-size: 0.84em;
+  padding: 0.14rem 0.36rem;
+  border-radius: 5px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.atrium-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.875rem;
+}
+
+.atrium-markdown th,
+.atrium-markdown td {
+  border: 1px solid var(--border-subtle);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+
+.atrium-markdown th {
+  background-color: var(--bg-subtle);
+  font-weight: 600;
+}
+
+/* Highlight.js minimal theme adapted to light & dark */
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #6a737d;
+  font-style: italic;
+}
+
+.dark .hljs-comment,
+.dark .hljs-quote {
+  color: #7d8590;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type {
+  color: #b42318;
+}
+
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-built_in,
+.dark .hljs-type {
+  color: #ff7b72;
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-regexp,
+.hljs-addition {
+  color: #065f46;
+}
+
+.dark .hljs-string,
+.dark .hljs-attr,
+.dark .hljs-regexp,
+.dark .hljs-addition {
+  color: #7ee787;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-function .hljs-title {
+  color: #1d4ed8;
+}
+
+.dark .hljs-title,
+.dark .hljs-section,
+.dark .hljs-function .hljs-title {
+  color: #79c0ff;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable {
+  color: #92400e;
+}
+
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-variable,
+.dark .hljs-template-variable {
+  color: #ffa657;
+}
+
+/* System notes render Markdown inline inside a small centered line */
+.atrium-system-note .atrium-markdown,
+.atrium-system-note .atrium-markdown p {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  color: inherit;
+}
