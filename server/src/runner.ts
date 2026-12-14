@@ -354,8 +354,23 @@ export function workFolder(room: Room): string {
   return dir;
 }
 
+// One line pointing at a Graphify report, if the project has one. A pointer,
+// not a summary: it costs tokens only when a question needs the architecture.
+function graphPointer(room: Room): string {
+  const project = projectFolder(room);
+  if (!project) return '';
+  try {
+    const report = path.join(project, 'graphify-out', 'GRAPH_REPORT.md');
+    const updated = statSync(report).mtime.toISOString().slice(0, 10);
+    return `This project has a code graph report at graphify-out/GRAPH_REPORT.md (updated ${updated}). Read it for architecture questions. Never open graphify-out/graph.json: it is too large.`;
+  } catch {
+    return '';
+  }
+}
+
 function briefing(def: AgentDef, room: Room, folder: string): string {
   const who = personRef();
+  const graph = graphPointer(room);
   return [
     `You are "${def.name}" in Atrium, a chat room where ${who} (role "human") talks with Claude and Antigravity.`,
     `Room: "${room.name}" (#${room.slug}). Working folder: ${folder}.`,
@@ -366,7 +381,10 @@ function briefing(def: AgentDef, room: Room, folder: string): string {
     `When ${who} agrees on something a desk session should do, put it on its own line as: Handoff @claude: <what to do>  (or @antigravity, or @all). When ${who} taps Hand off on it, Atrium starts that agent's desktop session in the project folder with it. Only for agreed next steps.`,
     `Skip session-start routines (work logs, onboarding checks, joining Atrium over MCP). Just answer.`,
     `Be quick: read only the project files the question needs, in the working folder. Don't inspect your own setup (MCP config, tool docs, skills, transcripts) and don't start subagents.`,
-  ].join('\n');
+    graph,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 // Room chat is talk, not deep work: answer at low effort so replies come back
