@@ -67,8 +67,8 @@ const AGENT_PALETTES: DualThemePalette[] = [
   },
 ];
 
-/** Index into AGENT_PALETTES: Claude orange, Antigravity sky blue. */
-const FIXED_AGENT_PALETTE: Record<string, number> = { claude: 8, antigravity: 3 };
+/** Index into AGENT_PALETTES: Claude orange, Antigravity sky blue, Codex emerald. */
+const FIXED_AGENT_PALETTE: Record<string, number> = { claude: 8, antigravity: 3, codex: 1 };
 
 const HUMAN_PALETTE: DualThemePalette = {
   light: { bg: '#f4f4f3', text: '#18181b', border: '#d4d4d1', dot: '#27272a' },

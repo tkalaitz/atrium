@@ -1,32 +1,35 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { parseMentions } from './mentions.js';
 import { mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { childPath, findBin } from './bins.js';
+import { childPath, findBin, type AgentCli } from './bins.js';
 import { personRef } from './config.js';
 import { db, getRoomBySlug, postMessage, roomProjectFolder } from './db.js';
 import { atriumEvents } from './events.js';
 import { noteAgentCheckIn } from './participants.js';
 import { atriumClaudeSessionIds, buildBriefing } from './briefing.js';
 import type { Message, Room, TurnStep } from './types.js';
-import { antigravitySteps, claudeSteps, jsonLines, makeDetails } from './turnDetails.js';
+import { antigravitySteps, claudeSteps, codexSteps, jsonLines, makeDetails } from './turnDetails.js';
 
 /*
- * Atrium's own agents. Each room has its own background Claude and Antigravity
- * conversation, run headless in the room's project folder (claude -p / agy -p,
- * resumed turn after turn). They never touch the person's open sessions, and rooms run
+ * Atrium's own agents. Each room has its own background Claude, Antigravity and
+ * Codex conversation, run headless in the room's project folder (claude -p /
+ * agy -p / codex exec, resumed turn after turn). They never touch the person's open sessions, and rooms run
  * in parallel. Within one room each agent answers one batch at a time; messages
  * that arrive meanwhile are answered in its next turn.
  *
  * Mode: read and talk. They can read files and search the web; they can't edit
- * files, run commands or open web pages. (Opening pages is blocked so a page
+ * files, run commands or open web pages. (Codex reads through shell commands,
+ * so it runs in its read-only sandbox: no writes, no network.) (Opening pages is blocked so a page
  * with hidden instructions can't make an agent send file contents to a URL.)
  *
  * Who answers:
- * - @claude / @antigravity / @all wakes those agents.
- * - A message from the person with no mention goes to both agents if both spoke since
- *   their previous message, otherwise to the agent who spoke last; in a room
+ * - @claude / @antigravity / @codex / @all wakes those agents.
+ * - A message from the person with no mention goes to every agent that spoke since
+ *   their previous message if two or more did, otherwise to the agent who spoke last; in a room
  *   with no agent yet, Atrium asks for a mention.
  * - Agents can @mention each other, but after MAX_AGENT_CHAIN agent messages in
  *   a row with no human message, wake-ups pause until the person posts.
@@ -40,10 +43,11 @@ const SYSTEM_SENDER = 'atrium';
 
 
 interface AgentSpec {
-  name: 'claude' | 'antigravity';
+  name: 'claude' | 'antigravity' | 'codex';
   role: string;
-  cli: 'claude' | 'agy';
-  other: string;
+  cli: AgentCli;
+  /** Its CLI has no system-prompt flag: the briefing goes in the first prompt. */
+  systemInPrompt: boolean;
 }
 
 interface AgentDef extends AgentSpec {
@@ -55,13 +59,19 @@ const AGENTS: AgentSpec[] = [
     name: 'claude',
     role: 'implementer',
     cli: 'claude',
-    other: 'antigravity',
+    systemInPrompt: false,
   },
   {
     name: 'antigravity',
     role: 'architect',
     cli: 'agy',
-    other: 'claude',
+    systemInPrompt: true,
+  },
+  {
+    name: 'codex',
+    role: 'reviewer',
+    cli: 'codex',
+    systemInPrompt: true,
   },
 ];
 
@@ -228,11 +238,11 @@ function targetsFor(room: Room, message: Message): string[] {
   for (const h of handles) if (names.includes(h)) targets.add(h);
 
   if (targets.size === 0 && human && handles.length === 0) {
-    // Both agents spoke since the person's previous message: it's a three-way talk, so
-    // both get it. Otherwise it goes to whoever spoke last.
+    // Two or more agents spoke since the person's previous message: it's a group talk,
+    // so they all get it. Otherwise it goes to whoever spoke last.
     const sinceLast = agentsSincePreviousHuman(room.id, message.id, names);
     const last = lastAgentSpeaker(room.id);
-    if (names.length > 1 && names.every((n) => sinceLast.has(n))) names.forEach((n) => targets.add(n));
+    if (sinceLast.size > 1) sinceLast.forEach((n) => targets.add(n));
     else if (last) targets.add(last);
     else if (names.length > 0) {
       postSystemNote(
@@ -269,7 +279,7 @@ function onMessageCreated(roomSlug: string, message: Message): void {
     for (const agent of targets) void schedule(roomSlug, agent);
     return;
   }
-  // Both addressed: they take turns, so the second sees the first's reply
+  // Several addressed: they take turns, so each sees the earlier replies
   // (replies crossed in flight otherwise). Who goes first alternates per room.
   const order = takeTurnsOrder(roomSlug, targets);
   void order.reduce<Promise<void>>((prev, agent) => prev.then(() => schedule(roomSlug, agent)), Promise.resolve());
@@ -368,17 +378,29 @@ function graphPointer(room: Room): string {
   }
 }
 
+const DISPLAY: Record<AgentSpec['name'], string> = { claude: 'Claude', antigravity: 'Antigravity', codex: 'Codex' };
+
+function andList(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
 function briefing(def: AgentDef, room: Room, folder: string): string {
   const who = personRef();
   const graph = graphPointer(room);
+  const agents = availableAgents().map((a) => a.name);
+  const peers = agents.filter((n) => n !== def.name);
+  const mentions = peers.map((n) => `@${n}`).join(' or ');
+  const desks = andList(agents.map((n) => DISPLAY[n]));
   return [
-    `You are "${def.name}" in Atrium, a chat room where ${who} (role "human") talks with Claude and Antigravity.`,
+    `You are "${def.name}" in Atrium, a chat room where ${who} (role "human") talks with ${andList(agents.map((n) => DISPLAY[n]))}.`,
     `Room: "${room.name}" (#${room.slug}). Working folder: ${folder}.`,
     `Your reply is posted to the room exactly as you write it, so write it as a chat message: direct, short, Markdown is fine. Don't use any tool to post it.`,
-    `Mention @${def.other} only when you need its input; mention @${def.other} sparingly, since it wakes it up.`,
-    `You are in read-and-talk mode: you can read files and search the web, but you cannot edit files, run commands or open web pages. If something needs changing, say exactly what, and ${who} will ask a working session to do it.`,
-    `Atrium is a meeting room; ${who}'s Claude and Antigravity app sessions are the desks where work happens. You may get a short briefing on recent desk sessions: use it as context, it is not a request.`,
-    `When ${who} agrees on something a desk session should do, put it on its own line as: Handoff @claude: <what to do>  (or @antigravity, or @all). When ${who} taps Hand off on it, Atrium starts that agent's desktop session in the project folder with it. Only for agreed next steps.`,
+    peers.length ? `Mention ${mentions} only when you need its input, and sparingly, since a mention wakes that agent up.` : '',
+    def.cli === 'codex'
+      ? `You are in read-and-talk mode, in a read-only sandbox: you may run read-only shell commands to read and search project files, but you cannot edit files or reach the network. If something needs changing, say exactly what, and ${who} will ask a working session to do it.`
+      : `You are in read-and-talk mode: you can read files and search the web, but you cannot edit files, run commands or open web pages. If something needs changing, say exactly what, and ${who} will ask a working session to do it.`,
+    `Atrium is a meeting room; ${who}'s ${desks} app sessions are the desks where work happens. You may get a short briefing on recent desk sessions: use it as context, it is not a request.`,
+    `When ${who} agrees on something a desk session should do, put it on its own line as: Handoff @claude: <what to do>  (or ${[...agents.filter((n) => n !== 'claude').map((n) => `@${n}`), '@all'].join(', or ')}). When ${who} taps Hand off on it, Atrium starts that agent's desktop session in the project folder with it. Only for agreed next steps.`,
     `Skip session-start routines (work logs, onboarding checks, joining Atrium over MCP). Just answer.`,
     `Be quick: read only the project files the question needs, in the working folder. Don't inspect your own setup (MCP config, tool docs, skills, transcripts) and don't start subagents.`,
     graph,
@@ -506,6 +528,55 @@ async function runAntigravity(
   };
 }
 
+// Codex runs with --ignore-user-config, so the person's MCP servers, plugins and
+// notify hooks stay out of room turns. The model still follows their choice:
+// ATRIUM_CODEX_MODEL, else the top-level `model` in ~/.codex/config.toml.
+function codexModel(): string | null {
+  const env = process.env.ATRIUM_CODEX_MODEL?.trim();
+  if (env) return env;
+  try {
+    const toml = readFileSync(path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'config.toml'), 'utf8');
+    const top = toml.split(/^\s*\[/m)[0]; // before the first [table]
+    return /^\s*model\s*=\s*"([^"]+)"/m.exec(top)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const CODEX_EFFORT: Record<string, string> = { none: 'minimal', max: 'xhigh' };
+
+async function runCodex(def: AgentDef, prompt: string, sessionId: string | null, cwd: string): Promise<RunResult> {
+  const model = codexModel();
+  const flags = [
+    '--json',
+    '--ignore-user-config',
+    '--skip-git-repo-check',
+    '-c',
+    'sandbox_mode="read-only"',
+    '-c',
+    'approval_policy="never"',
+    '-c',
+    `model_reasoning_effort="${CODEX_EFFORT[ROOM_EFFORT] ?? ROOM_EFFORT}"`,
+    ...(model ? ['-m', model] : []),
+  ];
+  const args = sessionId ? ['exec', 'resume', ...flags, sessionId, prompt] : ['exec', ...flags, prompt];
+  const { stdout, stderr } = await runProcess(def.bin, args, cwd);
+  const lines = jsonLines(stdout) as Array<Record<string, any>>;
+  const steps = codexSteps(lines, cwd);
+  const sid = lines.find((l) => l.type === 'thread.started')?.thread_id;
+  const failed = lines.find((l) => l.type === 'turn.failed')?.error?.message ?? (lines.some((l) => l.type === 'turn.completed') ? null : lines.find((l) => l.type === 'error')?.message);
+  const messages = lines.filter((l) => l.type === 'item.completed' && l.item?.type === 'agent_message');
+  const text = String(messages[messages.length - 1]?.item?.text ?? '');
+  if (!lines.length || (!text && !failed))
+    return { text: '', sessionId, error: (failed || stderr || stdout.slice(-400) || 'no output').slice(0, 400), steps };
+  return {
+    text: failed ? '' : text,
+    sessionId: typeof sid === 'string' ? sid : sessionId,
+    error: failed ? String(failed).slice(0, 400) : null,
+    steps,
+  };
+}
+
 /*
  * A turn in progress is noted in runner_inflight. If Atrium restarts in the
  * middle (Restart Atrium, a rebuild, a crash), the agent's place was never
@@ -628,7 +699,7 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
       const earlier = [...older, ...earlierFresh].slice(-CONTEXT_FIRST_RUN);
       if (earlier.length) context.push(`${earlier.length} earlier messages for context`);
       return [
-        def.name === 'antigravity' ? system : '',
+        def.systemInPrompt ? system : '',
         deskBlock,
         planBlock,
         earlier.length ? `Earlier in the room (for context):\n\n${formatMessages(earlier)}` : '',
@@ -640,7 +711,7 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
     }
     context.unshift(`${fresh.length} new message${fresh.length === 1 ? '' : 's'}`);
     return [
-      def.name === 'antigravity'
+      def.systemInPrompt
         ? `(Reminder: you are "${def.name}" in Atrium, read-and-talk mode; your reply is posted to the room as written. Read only the project files you need; no setup checks, no subagents.)`
         : '',
       deskBlock,
@@ -655,9 +726,9 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
   noteAgentCheckIn(def.name, roomSlug);
   const run = (sid: string | null) => {
     const prompt = buildPrompt(sid);
-    return def.name === 'claude'
-      ? runClaude(def, prompt, system, sid, folder)
-      : runAntigravity(def, prompt, sid, folder);
+    if (def.cli === 'claude') return runClaude(def, prompt, system, sid, folder);
+    if (def.cli === 'codex') return runCodex(def, prompt, sid, folder);
+    return runAntigravity(def, prompt, sid, folder);
   };
 
   const startedAt = Date.now();

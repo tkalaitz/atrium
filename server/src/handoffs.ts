@@ -7,15 +7,15 @@ import type { Message } from './types.js';
  * agent's desktop session in a project folder.
  *
  * Made by a line in any message:   Handoff @claude: switch the export to GLB
- * (also @antigravity or @all), or by the Hand off button on a message.
+ * (also @antigravity, @codex or @all), or by the Hand off button on a message.
  *
  * Every line starts 'proposed' and does nothing until the person taps Approve in their
  * Atrium page. Approve hands it to that agent's desktop app (desk.ts):
  * Claude starts working right away and the session then opens in the Claude
- * app; Antigravity opens its app with the step filled in, for the person to send.
+ * app; Antigravity and Codex open their apps with the step filled in, for the person to send.
  */
 
-export const DESK_AGENTS = ['claude', 'antigravity'] as const;
+export const DESK_AGENTS = ['claude', 'antigravity', 'codex'] as const;
 const MAX_CHARS = 1500;
 
 db.exec(`
@@ -55,7 +55,7 @@ db.exec(`UPDATE handoffs SET status = 'proposed' WHERE status = 'waiting'`);
 
 export type HandoffStatus =
   | 'proposed' // needs the person's Approve
-  | 'delivered' // Antigravity: opened in its app for the person to send
+  | 'delivered' // Antigravity / Codex: opened in its app for the person to send
   | 'queued' // Claude: waiting for this folder's current session to finish
   | 'running'
   | 'done'

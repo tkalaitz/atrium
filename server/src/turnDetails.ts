@@ -109,6 +109,29 @@ export function antigravitySteps(lines: unknown[], cwd: string): TurnStep[] {
   return steps.slice(-MAX_STEPS);
 }
 
+/** Steps from `codex exec --json` lines (finished commands, searches, file changes). */
+export function codexSteps(lines: unknown[], cwd: string): TurnStep[] {
+  const steps: TurnStep[] = [];
+  for (const ev of lines as Array<Record<string, any>>) {
+    if (ev?.type !== 'item.completed') continue;
+    const item = ev.item ?? {};
+    let s: TurnStep | null = null;
+    if (item.type === 'command_execution') {
+      // codex wraps commands as: /bin/zsh -lc "<command>"
+      const cmd = str(item.command).replace(/^\S*sh -l?c (["'])([\s\S]*)\1$/, '$2');
+      s = { tool: 'command', detail: clip(cmd), ok: item.exit_code === 0 };
+    } else if (item.type === 'web_search') {
+      s = step('WebSearch', { query: str(item.query) }, cwd);
+    } else if (item.type === 'mcp_tool_call') {
+      s = { tool: str(item.tool) || 'tool', detail: clip(str(item.server)), ok: item.status !== 'failed' };
+    } else if (item.type === 'file_change' && Array.isArray(item.changes)) {
+      s = { tool: 'edited', detail: clip(item.changes.map((c: any) => shortPath(str(c?.path), cwd)).join(', ')), ok: item.status !== 'failed' };
+    }
+    if (s) steps.push(s);
+  }
+  return steps.slice(-MAX_STEPS);
+}
+
 /** Every JSON line of a stream-json output. */
 export function jsonLines(stdout: string): unknown[] {
   const out: unknown[] = [];

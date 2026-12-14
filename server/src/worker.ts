@@ -17,6 +17,8 @@ import { workFolder } from './runner.js';
  *   desktop session the person can keep working in.
  * - @antigravity: its app keeps CLI chats apart, so Atrium opens the Antigravity
  *   app with the step filled in (antigravity://open?prompt=) and the person sends it.
+ * - @codex: likewise, a new Codex thread in the ChatGPT app, in the project folder
+ *   (codex://threads/new?prompt=&path=), for the person to send.
  *
  * Guardrails:
  * - Started only by Approve or Hand off on the person's own Atrium page (the access
@@ -72,7 +74,7 @@ export function workerState(): Record<string, { running: number | null; queued: 
   return out;
 }
 
-/** Opens a URL with the Mac's default handler (the Claude or Antigravity app). */
+/** Opens a URL with the Mac's default handler (the Claude, Antigravity or ChatGPT app). */
 function openOnMac(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn('/usr/bin/open', [url], { stdio: 'ignore' });
@@ -81,7 +83,7 @@ function openOnMac(url: string): Promise<void> {
   });
 }
 
-function antigravityPrompt(h: Handoff, folder: string): string {
+function appPrompt(h: Handoff, folder: string): string {
   return [
     `From the Atrium room #${h.room_slug}, approved by ${personRef()}. Work in the project folder ${folder}:`,
     '',
@@ -110,9 +112,17 @@ export async function deliverHandoff(id: number, targetRoom?: unknown, onMac = f
   const folder = workFolder(room);
 
   if (h.agent === 'antigravity') {
-    await openOnMac(`antigravity://open?prompt=${encodeURIComponent(antigravityPrompt(h, folder))}`);
+    await openOnMac(`antigravity://open?prompt=${encodeURIComponent(appPrompt(h, folder))}`);
     setHandoffStatus(id, 'delivered');
     say(h.room_slug, `Opened handoff #${id} in the Antigravity app on the Mac, filled in for \`${folder}\`. Press Send there.`);
+    return { ...h, status: 'delivered' };
+  }
+
+  if (h.agent === 'codex') {
+    const q = new URLSearchParams({ prompt: appPrompt(h, folder), path: folder });
+    await openOnMac(`codex://threads/new?${q}`);
+    setHandoffStatus(id, 'delivered');
+    say(h.room_slug, `Opened handoff #${id} as a new Codex thread in the ChatGPT app on the Mac, in \`${folder}\`. Press Send there.`);
     return { ...h, status: 'delivered' };
   }
 

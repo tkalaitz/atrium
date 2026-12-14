@@ -412,12 +412,13 @@ export function SettingsModal({
               Atrium agents
             </h3>
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Each room has its own background Claude and Antigravity conversation,
+              Each room has its own background Claude, Antigravity and Codex conversation,
               run in the room's project folder. They never touch your open sessions,
               and rooms answer in parallel. Mention <code>@claude</code>,{' '}
-              <code>@antigravity</code> or <code>@all</code>; after that, plain
+              <code>@antigravity</code>, <code>@codex</code> or <code>@all</code>; after that, plain
               messages go to whoever spoke last. They can read files and search the
-              web, but can't edit files, run commands or open web pages.
+              web, but can't edit files, run commands or open web pages (Codex reads
+              through its read-only sandbox, with no network).
             </p>
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
               <strong>Hand off</strong> sends a message, or a step an agent proposed, to
@@ -425,7 +426,7 @@ export function SettingsModal({
               a new session opens in the Claude app filled in for you to send; from the
               phone, Atrium runs it in the background (edits files and runs commands, one
               per folder at a time, up to 60 minutes) and it opens in the Claude app when
-              done. For Antigravity, its app opens with the step filled in for you to send. These
+              done. For Antigravity and Codex, their app opens with the step filled in for you to send. These
               sessions never restart Atrium; when one changed Atrium, restart here.
             </p>
             <button

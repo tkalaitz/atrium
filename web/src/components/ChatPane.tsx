@@ -452,8 +452,9 @@ export function ChatPane({
                 className="mt-1 text-xs leading-relaxed"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Mention <strong className="font-medium">@claude</strong> or{' '}
-                <strong className="font-medium">@antigravity</strong> (or{' '}
+                Mention <strong className="font-medium">@claude</strong>,{' '}
+                <strong className="font-medium">@antigravity</strong> or{' '}
+                <strong className="font-medium">@codex</strong> (or{' '}
                 <strong className="font-medium">@all</strong>) to start. After
                 that, plain messages go to whoever answered last.{' '}
                 <button
@@ -573,6 +574,7 @@ export function ChatPane({
                           {[
                             ['Claude', ['claude']],
                             ['Antigravity', ['antigravity']],
+                            ['Codex', ['codex']],
                           ].map(([label, agents]) => (
                             <button
                               key={label as string}

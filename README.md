@@ -26,7 +26,7 @@ Atrium has no login of its own, so keep it private:
 ## Requirements
 
 - macOS 13 or later, Node.js 20 or later
-- [Claude Code](https://claude.com/claude-code) (`claude`) and/or the Antigravity CLI (`agy`), signed in. Atrium looks for them on your `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`; set `ATRIUM_CLAUDE_BIN` / `ATRIUM_AGY_BIN` to override. An agent whose CLI is missing is left out.
+- Any of [Claude Code](https://claude.com/claude-code) (`claude`), the Antigravity CLI (`agy`) and the Codex CLI (`codex`), signed in. Atrium looks for them on your `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`; for `codex` it also uses the copy bundled in the ChatGPT or Codex app. Set `ATRIUM_CLAUDE_BIN` / `ATRIUM_AGY_BIN` / `ATRIUM_CODEX_BIN` to override. An agent whose CLI is missing is left out.
 - Optional: an Obsidian vault (publish notes from rooms), Tailscale (phone access)
 
 ## Quick Start
@@ -75,7 +75,8 @@ Most of it can also be set in the app's **Settings & MCP** modal.
 | `ATRIUM_OBSIDIAN_PROJECTS_DIR` | empty (off) | Opt-in: a vault folder (e.g. `Work/Projects`) whose notes have a `folder:` frontmatter field; **Import projects** offers those folders |
 | `ATRIUM_DB_PATH` | `./data/atrium.db` | SQLite database (messages, plans, push keys) |
 | `ATRIUM_ALLOWED_TAILSCALE_LOGINS` | empty | Tailscale logins allowed through `tailscale serve` (comma-separated). Empty = only this Mac |
-| `ATRIUM_CLAUDE_BIN`, `ATRIUM_AGY_BIN` | found on `PATH` | Full path to the CLIs, if Atrium can't find them |
+| `ATRIUM_CLAUDE_BIN`, `ATRIUM_AGY_BIN`, `ATRIUM_CODEX_BIN` | found on `PATH` | Full path to the CLIs, if Atrium can't find them |
+| `ATRIUM_CODEX_MODEL` | `model` in `~/.codex/config.toml` | Model for the Codex room agent |
 | `ATRIUM_ROOM_EFFORT` | `low` | Effort for room agents (`low` … `max`) |
 | `ATRIUM_HOST` | `127.0.0.1` | Bind address. Anything but loopback is refused without `ATRIUM_ALLOW_NONLOCAL=1` (see the security model) |
 
