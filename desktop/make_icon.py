@@ -1,4 +1,8 @@
-"""Draws Atrium's macOS app icon from brand/icon-source.svg on a rounded tile."""
+"""Draws Atrium's macOS app icon from brand/icon-source.svg on a rounded tile.
+
+Only needed when the logo changes: run `python3 desktop/make_icon.py desktop/icon-1024.png`
+(needs Pillow) and commit the result. scripts/build-mac-app.sh uses the committed PNG.
+"""
 import subprocess, sys, tempfile
 from pathlib import Path
 from PIL import Image, ImageDraw
