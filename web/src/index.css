@@ -65,6 +65,18 @@ body,
   caret-color: var(--ring-focus);
 }
 
+/*
+ * Prevent iOS Safari / Home Screen PWA from auto-zooming on focus
+ * (WebKit zooms whenever a focused form control has computed font-size < 16px).
+ */
+@media (pointer: coarse), (max-width: 639px) {
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 ::selection {
   background-color: var(--selection-bg);
   color: var(--text-primary);
@@ -76,19 +88,22 @@ body,
 }
 
 /*
- * Touch screens: give small controls a 44 px tap area (Apple's guideline)
- * without changing how they look. An invisible ::after box grows the hit area
- * around each control; controls that already have a position keep it.
+ * Touch screens: give small standalone controls a 44 px tap area (Apple's guideline)
+ * without changing how they look. Skip inline links/mentions inside prose and
+ * tightly packed controls marked with data-compact-touch so hitboxes don't overlap.
  */
 @media (pointer: coarse) {
   :where(button, a[href], [role='button'], label:has(> input[type='checkbox'])):not(
       .absolute,
       .fixed,
-      .sticky
+      .sticky,
+      [data-compact-touch]
     ) {
     position: relative;
   }
-  :where(button, a[href], [role='button'], label:has(> input[type='checkbox']))::after {
+  :where(button, a[href], [role='button'], label:has(> input[type='checkbox'])):not(
+      [data-compact-touch]
+    )::after {
     content: '';
     position: absolute;
     top: min(0px, calc((100% - 44px) / 2));
@@ -109,6 +124,13 @@ body,
   line-height: 1.62;
   max-width: 72ch;
   overflow-wrap: break-word;
+}
+
+@media (max-width: 639px) {
+  .atrium-markdown {
+    font-size: 15.5px;
+    line-height: 1.58;
+  }
 }
 
 .atrium-markdown > *:first-child {
@@ -175,6 +197,7 @@ body,
   color: var(--ring-focus);
   text-decoration: underline;
   text-underline-offset: 3px;
+  overflow-wrap: anywhere;
 }
 
 .atrium-markdown blockquote {
@@ -201,6 +224,14 @@ body,
   background-color: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.atrium-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.75rem 0;
 }
 
 .atrium-markdown table {
@@ -208,6 +239,10 @@ body,
   border-collapse: collapse;
   margin: 0.75rem 0;
   font-size: 0.875rem;
+}
+
+.atrium-table-wrap table {
+  margin: 0;
 }
 
 .atrium-markdown th,
@@ -300,4 +335,8 @@ body,
   margin: 0;
   font-size: inherit;
   color: inherit;
+}
+
+.atrium-composer-wrap {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
 }

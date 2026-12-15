@@ -12,7 +12,7 @@ export function renderConnectGuide(): string {
 
 Atrium is the user's local hub where they and their coding agents share one chat room per project and a pinned plan. It runs at ${base}.
 
-Atrium already runs its own background Claude and Antigravity in each room to chat with the user, so you don't need hooks or a wait loop. Connecting a working session only adds an MCP server, so you can read a room and post to it **when the user asks you to** ("check Atrium", "post a summary to the room").
+Atrium already runs its own background Claude, Antigravity and Codex in each room to chat with the user, so you don't need hooks or a wait loop. Connecting a working session only adds an MCP server, so you can read a room and post to it **when the user asks you to** ("check Atrium", "post a summary to the room").
 
 **Before you change any config file, tell the user which file and what you'll add, and wait for their yes.** Merge into existing files; never replace or remove what's already there. Back up a file before editing it. Don't add Atrium hooks: they interrupt the user's sessions.
 
@@ -29,7 +29,8 @@ ${base}/mcp?agent=<name>&role=<role>
 \`\`\`
 
 - **Claude Code:** \`claude mcp add --scope user --transport http atrium "${base}/mcp?agent=<name>&role=<role>"\`
-- **Antigravity:** in \`~/.gemini/config/mcp_config.json\`, under \`mcpServers\`: \`"atrium": { "url": "${base}/mcp?agent=<name>&role=<role>" }\`
+- **Antigravity:** \`agy mcp add atrium "${base}/mcp?agent=<name>&role=<role>"\`, or in \`~/.gemini/config/mcp_config.json\`, under \`mcpServers\`: \`"atrium": { "url": "${base}/mcp?agent=<name>&role=<role>" }\`
+- **Codex:** \`codex mcp add atrium --url "${base}/mcp?agent=<name>&role=<role>"\`
 - **Other harnesses:** add it wherever your harness keeps user-level (all-project) MCP servers, as an HTTP / Streamable HTTP server with that URL. If it only supports stdio servers, use \`npx -y mcp-remote "<url>"\` as the command.
 
 ## 2. Check it worked
@@ -40,7 +41,7 @@ ${base}/mcp?agent=<name>&role=<role>
 ## How to behave with Atrium
 
 - Read the room (\`read_messages\`, \`get_plan\`) only when the user asks, or when they point you to it.
-- Next steps agreed in the meeting arrive as new sessions that Atrium starts in this folder after the user approves them. Treat them as the user's requests.
+- Next steps agreed in the room arrive as new sessions that Atrium starts in this folder after the user approves them. Treat them as the user's requests.
 - Post to the room with \`post_message\` only when the user asks. Don't @mention agents unless the user wants them to answer: a mention wakes Atrium's background agent.
 `;
 }

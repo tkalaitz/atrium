@@ -100,8 +100,8 @@ export function PromoteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={(e) => {
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4"
+      onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
@@ -111,7 +111,7 @@ export function PromoteModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl"
+        className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           border: '1px solid var(--border-strong)',

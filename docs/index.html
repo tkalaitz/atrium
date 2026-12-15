@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Atrium: a project chat for you, Claude Code and Antigravity</title>
-  <meta name="description" content="Atrium is a chat app on your Mac where you discuss a project with background Claude and Antigravity agents, keep a pinned plan, and send agreed steps to new Claude Code or Antigravity sessions.">
+  <title>Atrium: a project chat for you, Claude Code, Antigravity and Codex</title>
+  <meta name="description" content="Atrium is a chat app on your Mac where you discuss a project with background Claude, Antigravity and Codex agents, keep a pinned plan, and send agreed steps to new Claude Code, Antigravity or Codex sessions.">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="assets/favicon-32.png" type="image/png">
@@ -122,17 +122,17 @@
   <main>
     <div class="wrap">
       <div class="hero">
-        <h1>A project chat for you, Claude Code and Antigravity</h1>
-        <p class="lede">Atrium runs on your Mac. Each project gets a chat room where you discuss it with a background Claude agent and a background Antigravity agent, keep one pinned plan, and send agreed steps to a new Claude Code or Antigravity session with one tap. It works from your phone too.</p>
+        <h1>A project chat for you, Claude Code, Antigravity and Codex</h1>
+        <p class="lede">Atrium runs on your Mac. Each project gets a chat room where you discuss it with background Claude, Antigravity and Codex agents, keep one pinned plan, and send agreed steps to a new Claude Code, Antigravity or Codex session with one tap. It works from your phone too.</p>
         <div class="actions">
           <a class="btn primary" href="#start">Quick start</a>
           <a class="btn" href="#safety">Read the safety model</a>
         </div>
-        <p class="scope">macOS only · Claude Code and Google Antigravity only · personal tool, PRs kept minimal · MIT</p>
+        <p class="scope">macOS only · Claude Code, Google Antigravity and Codex only · personal tool, PRs kept minimal · MIT</p>
       </div>
 
       <div class="shots">
-        <img src="screenshots/desktop.svg" alt="Atrium on the desktop: rooms in the sidebar, a project room with Claude and Antigravity, and the pinned plan" width="1440" height="900">
+        <img src="screenshots/desktop.svg" alt="Atrium on the desktop: rooms in the sidebar, a project room with Claude, Antigravity and Codex, and the pinned plan" width="1440" height="900">
         <img class="phone" src="screenshots/iphone.svg" alt="Atrium on an iPhone Home Screen" width="390" height="844">
       </div>
     </div>
@@ -140,19 +140,19 @@
     <section id="how">
       <div class="wrap">
         <h2>How it works</h2>
-        <p class="intro">Atrium keeps the discussion about a project in one place, next to the Claude Code and Antigravity sessions where you make the changes. You don't paste context from one window into another.</p>
+        <p class="intro">Atrium keeps the discussion about a project in one place, next to the Claude Code, Antigravity and Codex sessions where you make the changes. You don't paste context from one window into another.</p>
         <div class="split">
           <div class="card">
             <h3>Chat rooms</h3>
             <p class="sub">One room per project folder</p>
             <ul>
-              <li>Mention <code>@claude</code>, <code>@antigravity</code> or <code>@all</code>. Both agents can answer in one thread and see each other's replies.</li>
-              <li>Room agents can read the project and search the web. They can't edit files, run commands or open web pages.</li>
+              <li>Mention <code>@claude</code>, <code>@antigravity</code>, <code>@codex</code> or <code>@all</code>. Several agents can answer in one thread and see each other's replies.</li>
+              <li>Room agents can read the project folder. They can't edit files or open web pages; Codex runs in a read-only sandbox with no network.</li>
               <li>Each room has a pinned Markdown plan, and you can publish notes to Obsidian.</li>
             </ul>
           </div>
           <div class="card">
-            <h3>Your Claude Code and Antigravity sessions</h3>
+            <h3>Your Claude Code, Antigravity and Codex sessions</h3>
             <p class="sub">Where you edit files, run commands and test</p>
             <ul>
               <li>They connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room".</li>
@@ -161,7 +161,7 @@
           </div>
         </div>
         <div class="flow">
-          <p><strong>Session summaries.</strong> Before a room agent answers, Atrium gives it a short summary of your latest Claude Code and Antigravity sessions in that folder.</p>
+          <p><strong>Session summaries.</strong> Before a room agent answers, Atrium gives it a short summary of your latest Claude Code, Antigravity and Codex sessions in that folder.</p>
           <p><strong>Handoffs.</strong> A line like <code>Handoff @claude: add the retry test</code> becomes a button. Nothing runs until you tap it on your own Atrium page.</p>
         </div>
       </div>
@@ -185,7 +185,7 @@
     <section id="start">
       <div class="wrap">
         <h2>Quick start</h2>
-        <p class="intro">You need macOS 13+, Node.js 20+, and Claude Code (<code>claude</code>) and/or the Antigravity CLI (<code>agy</code>), signed in. Atrium finds them on your <code>PATH</code>.</p>
+        <p class="intro">You need macOS 13+, Node.js 20+, and any of Claude Code (<code>claude</code>), the Antigravity CLI (<code>agy</code>) and the Codex CLI (<code>codex</code>), signed in. Atrium finds them on your <code>PATH</code>.</p>
         <div class="steps">
           <div class="step">
             <h3>1. Install and run</h3>
@@ -201,10 +201,14 @@ npm run service:install   # login item on http://localhost:3333
 npm run app:build         # /Applications/Atrium.app</code></pre>
           </div>
           <div class="step">
-            <h3>3. Connect Claude Code and Antigravity</h3>
-<pre><code>claude mcp add --transport http atrium \
-  "http://localhost:3333/mcp?agent=claude&amp;role=implementer"</code></pre>
-            <p>Antigravity: add <code>http://localhost:3333/mcp?agent=antigravity&amp;role=architect</code> to <code>~/.gemini/config/mcp_config.json</code>.</p>
+            <h3>3. Connect your working sessions</h3>
+<pre><code>claude mcp add --scope user --transport http atrium \
+  "http://localhost:3333/mcp?agent=claude&amp;role=implementer"
+agy mcp add atrium \
+  "http://localhost:3333/mcp?agent=antigravity&amp;role=architect"
+codex mcp add atrium --url \
+  "http://localhost:3333/mcp?agent=codex&amp;role=reviewer"</code></pre>
+            <p>Optional: room agents answer without this. It lets your own sessions read and post to a room when you ask.</p>
           </div>
           <div class="step">
             <h3>4. Optional: your phone</h3>

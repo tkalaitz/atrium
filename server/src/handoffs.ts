@@ -1,3 +1,4 @@
+import { findBin } from './bins.js';
 import { db, getRoomBySlug, roomProjectFolder, ValidationError } from './db.js';
 import { atriumEvents } from './events.js';
 import type { Message } from './types.js';
@@ -97,9 +98,14 @@ export function resolveTarget(originSlug: string, target: unknown): string | nul
   return room.slug;
 }
 
+function installedDeskAgents(): string[] {
+  const found = DESK_AGENTS.filter((a) => findBin(a === 'antigravity' ? 'agy' : a) !== null);
+  return found.length > 0 ? [...found] : [...DESK_AGENTS];
+}
+
 function targets(handle: string): string[] {
   const h = handle.toLowerCase();
-  if (h === 'all' || h === 'everyone') return [...DESK_AGENTS];
+  if (h === 'all' || h === 'everyone') return installedDeskAgents();
   return (DESK_AGENTS as readonly string[]).includes(h) ? [h] : [];
 }
 
@@ -144,20 +150,39 @@ export function addHandoffs(input: {
   return made;
 }
 
-const LINE = /^[ \t>*_-]*handoff\s+@([a-z0-9._-]+)\s*[:—-]\s*(.+)$/gim;
+const LINE = /^([ \t*_-]*)handoff\s+\**@([a-z0-9._-]+)\**\s*[:\u2014-](\*\*(?=\s))?\s*(.+?)\s*$/gim;
+
+/** Extracts `Handoff @agent: …` lines from Markdown outside code blocks and blockquotes. */
+export function extractHandoffLines(markdown: string): Array<{ agent: string; content: string }> {
+  const stripped = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/^\s*>.*$/gm, ' ');
+  const out: Array<{ agent: string; content: string }> = [];
+  for (const m of stripped.matchAll(LINE)) {
+    const prefix = m[1] ?? '';
+    const agent = m[2];
+    const closedAtColon = Boolean(m[3]);
+    let body = (m[4] ?? '').trim();
+    if (prefix.includes('**') && !closedAtColon && body.endsWith('**') && !body.endsWith('/**')) {
+      body = body.slice(0, -2).trim();
+    }
+    if (agent && body) out.push({ agent, content: body });
+  }
+  return out;
+}
 
 /** Picks `Handoff @agent: …` lines out of a message (outside code blocks). */
 export function handoffsFromMessage(roomSlug: string, message: Message): Handoff[] {
   const role = message.sender_role.trim().toLowerCase();
   if (role === 'system') return [];
-  const text = message.content.replace(/```[\s\S]*?```/g, ' ');
   const made: Handoff[] = [];
-  for (const m of text.matchAll(LINE)) {
+  for (const line of extractHandoffLines(message.content)) {
     made.push(
       ...addHandoffs({
         roomSlug,
-        agents: [m[1]],
-        content: m[2].replace(/\*\*/g, ''),
+        agents: [line.agent],
+        content: line.content,
         messageId: message.id,
         createdBy: message.sender_name,
       }),
@@ -210,6 +235,13 @@ export function registerHandoffs(): void {
       handoffsFromMessage(roomSlug, message);
     } catch (err) {
       console.error('[Atrium handoffs] Parse failed:', err);
+    }
+  });
+  atriumEvents.on('room:deleted', ({ roomSlug }) => {
+    try {
+      db.prepare('DELETE FROM handoffs WHERE room_slug = ? OR target_room = ?').run(roomSlug, roomSlug);
+    } catch (err) {
+      console.error('[Atrium handoffs] Cleanup failed:', err);
     }
   });
 }

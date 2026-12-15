@@ -74,9 +74,13 @@ export function RightPane({
     >
       {/* Top Tabs Bar */}
       <div
-        className="flex h-12 shrink-0 items-center justify-between px-3"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        className="shrink-0"
+        style={{
+          borderBottom: '1px solid var(--border-subtle)',
+          paddingTop: 'env(safe-area-inset-top)',
+        }}
       >
+        <div className="flex h-12 items-center justify-between px-3">
         <h2 className="inline-flex items-center gap-1.5 px-1 text-xs font-semibold">
           <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
           Plan
@@ -92,6 +96,7 @@ export function RightPane({
         >
           <PanelRightClose className="h-4 w-4" strokeWidth={1.75} />
         </button>
+        </div>
       </div>
 
       {/* PLAN */}
@@ -197,7 +202,10 @@ export function RightPane({
           )}
 
           {editingPlan ? (
-            <div className="flex flex-1 flex-col p-3">
+            <div
+              className="flex flex-1 flex-col p-3"
+              style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+            >
               <label htmlFor="plan-editor" className="sr-only">
                 Plan Markdown
               </label>
@@ -227,9 +235,18 @@ export function RightPane({
               </span>
             </div>
           ) : (
-            <div className="flex-1 overflow-y-auto px-4 py-3.5">
+            <div
+              className="flex-1 overflow-y-auto px-4 py-3.5"
+              style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+            >
               {planMarkdown.trim() ? (
-                <MarkdownView content={planMarkdown} isDark={isDark} />
+                <MarkdownView
+                  content={planMarkdown}
+                  isDark={isDark}
+                  onToggleTask={(next) => {
+                    void onSavePlan(next).catch(() => {});
+                  }}
+                />
               ) : (
                 <div
                   className="rounded-lg p-4 text-xs leading-relaxed"

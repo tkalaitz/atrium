@@ -22,7 +22,7 @@ function summarize(d: TurnDetails): string {
  */
 export function TurnDetailsView({ details }: { details: TurnDetails }) {
   return (
-    <details className="group/details mt-1.5 pl-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+    <details className="group/details mt-1.5 pl-0.5 text-xs sm:text-[11px]" style={{ color: 'var(--text-muted)' }}>
       <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)] [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="h-3 w-3 shrink-0 transition-transform group-open/details:rotate-90"

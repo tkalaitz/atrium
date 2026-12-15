@@ -1,11 +1,16 @@
 // Atrium for Mac: a small native window around the local Atrium server
-// (http://localhost:3333). The server runs as a login item; this app is only
-// the window. Build with ./scripts/build-mac-app.sh.
+// (http://localhost:3333, or the PORT from .env, baked in at build time). The
+// server runs as a login item; this app is only the window. Build with
+// ./scripts/build-mac-app.sh.
 
 import AppKit
 import WebKit
 
-let atriumURL = URL(string: "http://localhost:3333/")!
+let atriumPort: String = {
+  if let p = Bundle.main.object(forInfoDictionaryKey: "AtriumPort") as? String, Int(p) != nil { return p }
+  return "3333"
+}()
+let atriumURL = URL(string: "http://localhost:\(atriumPort)/")!
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
   var window: NSWindow!
@@ -22,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = false
     webView.setValue(false, forKey: "drawsBackground")
+    let savedZoom = UserDefaults.standard.double(forKey: "AtriumPageZoom")
+    if savedZoom > 0 { webView.pageZoom = CGFloat(savedZoom) }
 
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -51,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
     background:#18181b;color:#a1a1aa;font:14px -apple-system,system-ui">
     <div style="text-align:center"><div style="color:#fafafa;font-size:16px;margin-bottom:6px">Starting Atrium…</div>
-    Waiting for the Atrium server on localhost:3333.</div></body></html>
+    Waiting for the Atrium server on localhost:\(atriumPort).</div></body></html>
     """
     webView.loadHTMLString(html, baseURL: nil)
     retryTimer?.invalidate()
@@ -60,12 +67,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
   }
 
+  // A navigation cut short by another one (fast reloads, in-page links) isn't
+  // the server being down: only show the waiting screen for real failures.
+  private func isCancelled(_ error: Error) -> Bool {
+    let e = error as NSError
+    return e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
+  }
+
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    showWaiting()
+    if !isCancelled(error) { showWaiting() }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    showWaiting()
+    if !isCancelled(error) { showWaiting() }
   }
 
   // Links that leave Atrium open in the default browser.
@@ -131,6 +145,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   @objc func reloadPage(_ sender: Any?) { load() }
 
+  @objc func zoomIn(_ sender: Any?) { setZoom(webView.pageZoom + 0.1) }
+  @objc func zoomOut(_ sender: Any?) { setZoom(webView.pageZoom - 0.1) }
+  @objc func actualSize(_ sender: Any?) { setZoom(1) }
+
+  private func setZoom(_ z: CGFloat) {
+    webView.pageZoom = min(3, max(0.5, (z * 10).rounded() / 10))
+    UserDefaults.standard.set(Double(webView.pageZoom), forKey: "AtriumPageZoom")
+  }
+
   // Standard menus so Cmd+C/V/Z/A/Q/W/R work inside the web view.
   func buildMenu() {
     let main = NSMenu()
@@ -160,6 +183,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let viewItem = NSMenuItem()
     let view = NSMenu(title: "View")
     view.addItem(withTitle: "Reload", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+    view.addItem(.separator())
+    view.addItem(withTitle: "Actual Size", action: #selector(actualSize(_:)), keyEquivalent: "0")
+    view.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "=")
+    view.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
+    view.addItem(.separator())
     view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
       .keyEquivalentModifierMask = [.command, .control]
     viewItem.submenu = view

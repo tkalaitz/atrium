@@ -16,6 +16,7 @@ import type { AtriumSettings, Participant, Room } from '../types';
 import { AgentBadge } from './AgentBadge';
 import { AwayToggle } from './AwayToggle';
 import { NotifyToggle } from './NotifyToggle';
+import { Wordmark } from './Wordmark';
 
 interface SidebarProps {
   rooms: Room[];
@@ -136,26 +137,14 @@ export function Sidebar({
     >
       {/* Brand Header */}
       <div
-        className="flex h-12 shrink-0 items-center justify-between px-3.5"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        className="shrink-0"
+        style={{
+          borderBottom: '1px solid var(--border-subtle)',
+          paddingTop: 'env(safe-area-inset-top)',
+        }}
       >
-        {/* Wordmark as a mask, so it takes the theme's text color */}
-        <span
-          role="img"
-          aria-label="Atrium"
-          className="block h-[26px] w-[82px]"
-          style={{
-            backgroundColor: 'var(--text-primary)',
-            WebkitMaskImage: 'url(/wordmark.png)',
-            maskImage: 'url(/wordmark.png)',
-            WebkitMaskSize: 'contain',
-            maskSize: 'contain',
-            WebkitMaskRepeat: 'no-repeat',
-            maskRepeat: 'no-repeat',
-            WebkitMaskPosition: 'left center',
-            maskPosition: 'left center',
-          }}
-        />
+        <div className="flex h-12 items-center justify-between px-3.5">
+        <Wordmark className="block h-[26px] w-auto" style={{ color: 'var(--text-primary)' }} />
 
         <button
           type="button"
@@ -167,6 +156,7 @@ export function Sidebar({
         >
           <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
         </button>
+        </div>
       </div>
 
       {/* Primary Projects List */}
@@ -449,7 +439,10 @@ export function Sidebar({
       {/* Footer: Settings + Theme Toggle */}
       <div
         className="flex items-center justify-between gap-1.5 p-2.5"
-        style={{ borderTop: '1px solid var(--border-subtle)' }}
+        style={{
+          borderTop: '1px solid var(--border-subtle)',
+          paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+        }}
       >
         <button
           type="button"
@@ -461,17 +454,20 @@ export function Sidebar({
             <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>Settings & MCP</span>
           </span>
-          <span
-            className="h-2 w-2 rounded-full"
-            style={{
-              backgroundColor: settings?.vaultExists ? '#10b981' : '#f59e0b',
-            }}
-            title={
-              settings?.vaultExists
-                ? `Vault connected: ${settings.obsidianVaultPath}`
-                : 'Obsidian Vault needs configuration'
-            }
-          />
+          {/* Obsidian is optional: only flag a vault path that is set but missing */}
+          {(settings?.vaultExists || settings?.vaultConfigured) && (
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{
+                backgroundColor: settings?.vaultExists ? '#10b981' : '#f59e0b',
+              }}
+              title={
+                settings?.vaultExists
+                  ? `Vault connected: ${settings.obsidianVaultPath}`
+                  : `Obsidian Vault not found: ${settings?.obsidianVaultPath}`
+              }
+            />
+          )}
         </button>
 
         <button

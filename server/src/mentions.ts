@@ -10,11 +10,11 @@ export function parseMentions(markdown: string): string[] {
   const stripped = markdown
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/~~~[\s\S]*?~~~/g, ' ')
-    .replace(/`[^`\n]+`/g, ' ')
+    .replace(/(`+)[^`\n]*?\1/g, ' ')
     // Quoted text isn't addressing anyone: blockquotes and "quoted" spans
     .replace(/^\s*>.*$/gm, ' ')
-    // "Handoff @claude: ..." addresses the desk session, not the meeting agent
-    .replace(/^[ \t>*_-]*handoff\s+@[a-z0-9._-]+\s*[:\u2014-].*$/gim, ' ')
+    // "Handoff @claude: ..." addresses a working session, not the room agent
+    .replace(/^[ \t*_-]*handoff\s+\**@[a-z0-9._-]+\**\s*[:\u2014-].*$/gim, ' ')
     .replace(/"[^"\n]*"/g, ' ')
     .replace(/\u201c[^\u201d\n]*\u201d/g, ' ');
 

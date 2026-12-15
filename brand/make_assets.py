@@ -3,31 +3,102 @@
 Run: python3 brand/make_assets.py   (writes into web/public/)
 """
 from pathlib import Path
-from PIL import Image, ImageOps
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 PUB = ROOT / 'web' / 'public'
 PUB.mkdir(parents=True, exist_ok=True)
 
-icon = Image.open(ROOT / 'brand' / 'icon-source.jpg').convert('RGB')
-up = icon.resize((1024, 1024), Image.LANCZOS)
+# Icon: brand/icon-source.svg (the wordmark's @ on a dark tile), rasterized at
+# 1024px with macOS Quick Look, then scaled down to each size.
+import subprocess, tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(['qlmanage', '-t', '-s', '1024', '-o', tmp, str(ROOT / 'brand' / 'icon-source.svg')],
+                   check=True, capture_output=True)
+    up = Image.open(Path(tmp) / 'icon-source.svg.png').convert('RGB')
+assert up.size == (1024, 1024), up.size
 for size, name in [(180, 'apple-touch-icon.png'), (192, 'icon-192.png'), (512, 'icon-512.png'),
                    (64, 'favicon-64.png'), (32, 'favicon-32.png')]:
     up.resize((size, size), Image.LANCZOS).save(PUB / name)
+# The landing page (docs/) carries its own copies.
+DOCS = ROOT / 'docs' / 'assets'
+up.resize((192, 192), Image.LANCZOS).save(DOCS / 'icon.png')
+up.resize((32, 32), Image.LANCZOS).save(DOCS / 'favicon-32.png')
 
-# Wordmark: dark ink on a light background -> ink as alpha, so the page can
-# color it with CSS (mask-image) and it works in light and dark themes.
-wm = Image.open(ROOT / 'brand' / 'wordmark-source.jpg').convert('L')
-bg = 247  # measured background luminance
-ink = ImageOps.invert(wm)  # ink bright, background ~8
-alpha = ink.point(lambda v: 0 if v <= 255 - bg + 6 else min(255, int((v - (255 - bg)) * 255 / (bg - 10))))
-box = alpha.getbbox()
-alpha = alpha.crop(box)
-pad = 4
-out = Image.new('LA', (alpha.width + 2 * pad, alpha.height + 2 * pad), (0, 0))
-black = Image.new('L', alpha.size, 0)
-out.paste(Image.merge('LA', (black, alpha)), (pad, pad))
-# upscale 2x for crisp display on retina at sidebar size
-out = out.resize((out.width * 2, out.height * 2), Image.LANCZOS)
-out.save(PUB / 'wordmark.png')
-print('wordmark', out.size)
+# Wordmark: the Illustrator SVG draws black ink with white knockouts (letter
+# outlines, the sparkle gaps). Redraw it inside a luminance mask (ink -> white,
+# knockouts -> black, same painting order) over one black rect, so the result
+# is ink-as-alpha and takes the page's text color in either theme.
+import re
+INK, GAP = '#fff', '#000'
+WORDMARK_WEIGHT = 7  # extra line weight in source units; 0 = as drawn
+CROP = (18, 9, 650, 196)  # x, y, w, h around the drawing, with room for the weight
+
+
+def wordmark_body(weight=WORDMARK_WEIGHT):
+    """The wordmark's mask contents, each line thickened by `weight` units."""
+    src = (ROOT / 'brand' / 'wordmark-source.svg').read_text()
+    body = src[src.index('</defs>') + len('</defs>'):src.rindex('</svg>')]
+    body = re.sub(r'<!--.*?-->', '', body, flags=re.S)
+    k = weight
+    def path(d, **attrs):
+        a = ' '.join(f'{name.replace("_", "-")}="{v}"' for name, v in attrs.items())
+        return f'<path {a} stroke-miterlimit="10" d="{d}"/>'
+    def repl(m):
+        cls, d = m.group(1), m.group(2)
+        if cls == 'st3':  # the frame
+            return path(d, fill='none', stroke=INK, stroke_width=13 + k)
+        if cls == 'st2':  # the @
+            return path(d, fill=INK, stroke=INK, stroke_width=0.8 + k)
+        if cls == 'st1':  # letters, with a 1.5-unit knockout ring just outside the ink
+            if not k:
+                return path(d, fill=INK, stroke=GAP, stroke_width=3)  # ink inset 1.5, ring 1.5 out
+            # grow the ink by k/2 per side like the other lines; ring stays 1.5 beyond it
+            grow = k / 2 - 1.5
+            assert grow >= 0, 'weight must be 0 or at least 3'
+            return (path(d, fill='none', stroke=GAP, stroke_width=round(2 * grow + 3, 2)) + '\n'
+                    + path(d, fill=INK, stroke=INK, stroke_width=round(2 * grow, 2) or 0.01))
+        if cls == 'st0':  # sparkle knockouts
+            return path(d, fill=GAP)
+        return path(d, fill=INK, stroke=INK, stroke_width=0.01 + k / 2)  # sparkles
+    body = re.sub(r'<path (?:class="(st\d)" )?d="([^"]+)"/>', repl, body)
+    return body
+
+
+def wordmark_svg(weight=WORDMARK_WEIGHT, color='#000'):
+    x, y, w, h = CROP
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {w} {h}" width="{w}" height="{h}">'
+            f'<mask id="ink" maskUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}">'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{GAP}"/>{wordmark_body(weight)}</mask>'
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{color}" mask="url(#ink)"/></svg>')
+
+
+def write_wordmark_component(weight=WORDMARK_WEIGHT):
+    # A React component with the SVG inline stays sharp at any size (a CSS
+    # mask-image is rasterized and scaled, which blurs thin lines).
+    x, y, w, h = CROP
+    jsx = re.sub(r'stroke-(width|miterlimit)=', lambda m: 'stroke' + m.group(1).capitalize() + '=', wordmark_body(weight))
+    jsx = '\n'.join('      ' + line.strip() for line in jsx.strip().splitlines() if line.strip())
+    comp = f"""// Generated by brand/make_assets.py from brand/wordmark-source.svg. Do not edit.
+import {{ useId, type CSSProperties }} from 'react';
+
+/** The Atrium wordmark, drawn in the current text color. */
+export function Wordmark({{ className, style }}: {{ className?: string; style?: CSSProperties }}) {{
+  const id = useId();
+  return (
+    <svg viewBox="{x} {y} {w} {h}" className={{className}} style={{style}} role="img" aria-label="Atrium">
+      <mask id={{id}} maskUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}">
+      <rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{GAP}" />
+{jsx.replace('"/>', '" />')}
+      </mask>
+      <rect x="{x}" y="{y}" width="{w}" height="{h}" fill="currentColor" mask={{`url(#${{id}})`}} />
+    </svg>
+  );
+}}
+"""
+    (ROOT / 'web' / 'src' / 'components' / 'Wordmark.tsx').write_text(comp)
+    print('Wordmark.tsx written')
+
+
+if __name__ == '__main__':
+    write_wordmark_component()

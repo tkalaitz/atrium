@@ -12,13 +12,14 @@ import {
   listRooms,
   postMessage,
   readMessages,
+  readMessagesPage,
   requireRoom,
   updatePlan,
   updateRoomMetadata,
 } from './db.js';
 import { listParticipants } from './participants.js';
 import { getAway, setAway } from './away.js';
-import { availableAgents, resetSession, retryAgent, workingAgents } from './runner.js';
+import { availableAgents, resetSession, retryAgent, stopRoomAgent, workingAgents, workingSince } from './runner.js';
 import { deliverHandoff, stopWorker, workerState } from './worker.js';
 import { decideAccess } from './access.js';
 
@@ -27,7 +28,7 @@ function onMac(req: Request): boolean {
   return decideAccess(req).reason === 'local';
 }
 import { spawn } from 'node:child_process';
-import { openSync } from 'node:fs';
+import { closeSync, openSync } from 'node:fs';
 import path from 'node:path';
 import {
   addHandoffs,
@@ -220,7 +221,14 @@ export function createApiRouter(): Router {
 
   // Atrium's own agents: who is answering right now, per room
   router.get('/working', (_req, res) => {
-    res.json({ working: workingAgents() });
+    const working = workingAgents();
+    const since = Object.fromEntries(Object.keys(working).map((room) => [room, workingSince(room)]));
+    res.json({ working, since });
+  });
+
+  // Stop a room agent's current turn (a stuck @claude / @antigravity / @codex)
+  router.post('/rooms/:slug/agents/:agent/stop', (req, res) => {
+    res.json({ stopped: stopRoomAgent(req.params.slug, req.params.agent.trim().toLowerCase()) });
   });
 
   // Retry on a "couldn't answer" note: the agent kept its place, so its next
@@ -241,7 +249,7 @@ export function createApiRouter(): Router {
         roomSlug: room.slug,
         senderName: 'atrium',
         senderRole: 'system',
-        content: `Fresh conversation for ${agent} in this room. Its next turn starts over, with the recent messages, the plan and the desk briefing.`,
+        content: `Fresh conversation for ${agent} in this room. Its next turn starts over, with the recent messages, the plan and the recent-session summary.`,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -298,14 +306,24 @@ export function createApiRouter(): Router {
     if (!req.get('Origin')) {
       return void res.status(403).json({ error: 'Restart only from the Atrium app.' });
     }
+    // launchd sets XPC_SERVICE_NAME; under `npm run dev` / `npm start` there is no service to kick
+    if (process.env.XPC_SERVICE_NAME !== 'com.atrium.server') {
+      return void res.status(409).json({
+        error: 'Atrium is not running as its background service, so it can’t restart itself. Restart it where you started it (npm run dev / npm start), or install the service with npm run service:install.',
+      });
+    }
     const log = openSync(path.join(REPO_ROOT, 'data', 'restart.log'), 'w');
-    const child = spawn('npm', ['run', 'service:restart'], {
-      cwd: REPO_ROOT,
-      detached: true,
-      stdio: ['ignore', log, log],
-      env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? '/usr/bin:/bin'}` },
-    });
-    child.unref();
+    try {
+      const child = spawn('npm', ['run', 'service:restart'], {
+        cwd: REPO_ROOT,
+        detached: true,
+        stdio: ['ignore', log, log],
+        env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? '/usr/bin:/bin'}` },
+      });
+      child.unref();
+    } finally {
+      closeSync(log); // the child keeps its own copy
+    }
     res.json({ restarting: true });
   });
 
@@ -375,8 +393,13 @@ export function createApiRouter(): Router {
           ? Number.parseInt(req.query.since_id, 10)
           : undefined;
 
-      const messages = readMessages(req.params.slug, { limit, sinceId });
-      res.json({ room_slug: req.params.slug, messages });
+      const beforeId =
+        typeof req.query.before_id === 'string'
+          ? Number.parseInt(req.query.before_id, 10)
+          : undefined;
+
+      const page = readMessagesPage(req.params.slug, { limit, sinceId, beforeId });
+      res.json({ room_slug: req.params.slug, messages: page.messages, has_more: page.has_more });
     } catch (err) {
       next(err);
     }

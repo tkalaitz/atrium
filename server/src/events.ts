@@ -5,7 +5,6 @@ import type {
   Message,
   Participant,
   Room,
-  Task,
 } from './types.js';
 
 export interface AtriumEventMap {
@@ -22,13 +21,10 @@ export interface AtriumEventMap {
       updated_by: string;
     },
   ];
-  'task:created': [payload: { roomSlug: string; task: Task }];
-  'task:updated': [payload: { roomSlug: string; task: Task }];
-  'task:deleted': [payload: { roomSlug: string; taskId: number }];
   'participants:updated': [payload: { participants: Participant[] }];
   'settings:updated': [payload: { settings: AtriumSettings }];
   'handoffs:updated': [payload: { roomSlug: string }];
-  'agents:working': [payload: { roomSlug: string; agents: string[] }];
+  'agents:working': [payload: { roomSlug: string; agents: string[]; since?: Record<string, string> }];
   'away:updated': [payload: { away: { enabled: boolean; until: string | null } }];
 }
 

@@ -39,13 +39,7 @@ const saveCheckIn = db.prepare(
    ON CONFLICT(agent_key) DO UPDATE SET name = excluded.name, room_slug = excluded.room_slug, at = excluded.at`,
 );
 
-/** True if this agent's hooks checked in recently, i.e. a session is open. */
-export function hasRecentCheckIn(name: string): boolean {
-  const c = checkIns.get(name.trim().toLowerCase());
-  return !!c && Date.now() - c.at <= CHECK_IN_ACTIVE_MS;
-}
-
-/** Records that an agent's harness hook just checked the room (inbox or wait). */
+/** Records that an agent's session just checked or ran in the room. */
 export function noteAgentCheckIn(name: string, roomSlug: string): void {
   const key = name.trim().toLowerCase();
   if (!key) return;
@@ -64,6 +58,27 @@ function emitParticipantsUpdate(): void {
 // Who is answering (room agents) or running (a worker) shows on the badges
 atriumEvents.on('agents:working', () => emitParticipantsUpdate());
 atriumEvents.on('handoffs:updated', () => emitParticipantsUpdate());
+atriumEvents.on('room:deleted', ({ roomSlug }) => {
+  try {
+    db.prepare('DELETE FROM agent_checkins WHERE room_slug = ?').run(roomSlug);
+  } catch {
+    // ignore cleanup errors
+  }
+  let changed = false;
+  for (const [key, c] of checkIns) {
+    if (c.roomSlug === roomSlug) {
+      checkIns.delete(key);
+      changed = true;
+    }
+  }
+  for (const s of activeSessions.values()) {
+    if (s.roomSlug === roomSlug) {
+      s.roomSlug = null;
+      changed = true;
+    }
+  }
+  if (changed) emitParticipantsUpdate();
+});
 
 export function upsertActiveSession(session: {
   id: string;

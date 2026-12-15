@@ -20,9 +20,22 @@ const app = express();
 // First: only this Mac and allowed Tailscale identities get in (see access.ts)
 app.use(accessMiddleware);
 
+app.use((_req, res, next) => {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  );
+  next();
+});
+
 app.use(
   cors({
-    origin: true,
+    origin:
+      process.env.NODE_ENV === 'production'
+        ? false
+        : ['http://localhost:5173', 'http://127.0.0.1:5173'],
     exposedHeaders: ['mcp-session-id'],
   })
 );
@@ -53,7 +66,7 @@ if (fs.existsSync(webDistDir)) {
         if (filePath.includes(`${path.sep}assets${path.sep}`)) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         } else {
-          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         }
       },
     })
@@ -62,12 +75,13 @@ if (fs.existsSync(webDistDir)) {
     if (
       req.path.startsWith('/api') ||
       req.path.startsWith('/mcp') ||
-      req.path.startsWith('/ws')
+      req.path.startsWith('/ws') ||
+      req.path.startsWith('/assets/')
     ) {
       next();
       return;
     }
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(path.join(webDistDir, 'index.html'));
   });
 }

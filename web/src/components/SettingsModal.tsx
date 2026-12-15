@@ -23,11 +23,18 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SnippetTab = 'claude-code' | 'claude-desktop' | 'antigravity' | 'url';
+type SnippetTab = 'claude-code' | 'antigravity' | 'codex' | 'claude-desktop' | 'url';
+
+/** The name each tab's harness usually goes by in Atrium. */
+const TAB_AGENT: Partial<Record<SnippetTab, string>> = {
+  'claude-code': 'claude',
+  antigravity: 'antigravity',
+  codex: 'codex',
+  'claude-desktop': 'claude',
+};
 
 export function SettingsModal({
   open,
-  roomSlug,
   settings,
   humanName,
   onChangeHumanName,
@@ -96,31 +103,21 @@ export function SettingsModal({
   };
   const cleanAgent = encodeURIComponent(agentParam.trim() || 'assistant');
   const cleanRole = encodeURIComponent(roleParam.trim() || 'collaborator');
-  const cleanRoom = encodeURIComponent(roomSlug || 'general');
-  const mcpUrl = `http://localhost:${port}/mcp?agent=${cleanAgent}&role=${cleanRole}&room=${cleanRoom}`;
+  // No room in the URL: agents join a project's room with join_project
+  const mcpUrl = `http://localhost:${port}/mcp?agent=${cleanAgent}&role=${cleanRole}`;
 
   const getSnippetText = (): string => {
     if (snippetTab === 'url') {
       return mcpUrl;
     }
     if (snippetTab === 'claude-code') {
-      return `claude mcp add --transport http atrium "${mcpUrl}"`;
+      return `claude mcp add --scope user --transport http atrium "${mcpUrl}"`;
+    }
+    if (snippetTab === 'codex') {
+      return `codex mcp add atrium --url "${mcpUrl}"`;
     }
     if (snippetTab === 'antigravity') {
-      const agUrl = `http://localhost:${port}/mcp?agent=${encodeURIComponent(
-        agentParam.trim() === 'claude' ? 'antigravity' : agentParam.trim() || 'antigravity'
-      )}&role=${cleanRole}&room=${cleanRoom}`;
-      return JSON.stringify(
-        {
-          mcpServers: {
-            atrium: {
-              url: agUrl,
-            },
-          },
-        },
-        null,
-        2
-      );
+      return `agy mcp add atrium "${mcpUrl}"`;
     }
     // Claude Desktop (via mcp-remote or native Streamable HTTP url)
     return JSON.stringify(
@@ -195,8 +192,8 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={(e) => {
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4"
+      onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
@@ -206,7 +203,7 @@ export function SettingsModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           border: '1px solid var(--border-strong)',
@@ -255,9 +252,10 @@ export function SettingsModal({
               </button>
             </div>
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Paste this into Claude Code, Antigravity, Cursor, Codex or any other
-              agent. It sets up the MCP server and hooks itself, then posts in the
-              room to confirm. Restart the agent afterwards.
+              Paste this into Claude Code, Antigravity, Codex, Cursor or any other
+              agent. It adds the Atrium MCP server (no hooks), asking you before it
+              changes any config file. Restart the agent afterwards. Room agents
+              (@claude, @antigravity, @codex) already answer without this.
             </p>
             <p
               className="select-all rounded-md p-2.5 text-xs leading-relaxed"
@@ -276,7 +274,7 @@ export function SettingsModal({
           <section className="space-y-3">
             <div>
               <h3 className="text-xs font-semibold">
-                Connect manually (Room: #{roomSlug})
+                Connect manually
               </h3>
               <p
                 className="mt-0.5 text-xs"
@@ -288,7 +286,7 @@ export function SettingsModal({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label
                   htmlFor="mcp-agent-name"
@@ -342,6 +340,7 @@ export function SettingsModal({
                   [
                     { id: 'claude-code', label: 'Claude Code CLI' },
                     { id: 'antigravity', label: 'Google Antigravity' },
+                    { id: 'codex', label: 'Codex' },
                     { id: 'claude-desktop', label: 'Claude Desktop' },
                     { id: 'url', label: 'Raw MCP URL' },
                   ] as const
@@ -349,7 +348,12 @@ export function SettingsModal({
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setSnippetTab(tab.id)}
+                    onClick={() => {
+                      setSnippetTab(tab.id);
+                      // Follow the tab with the usual name, unless a custom one was typed
+                      const usual = TAB_AGENT[tab.id];
+                      if (usual && Object.values(TAB_AGENT).includes(agentParam.trim())) setAgentParam(usual);
+                    }}
                     className="rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
                     style={{
                       backgroundColor:
@@ -449,8 +453,12 @@ export function SettingsModal({
                       if (now && now !== before) return location.reload();
                     }
                     setRestarting(false);
+                    setError('Atrium did not come back within 90 seconds. Check data/restart.log.');
                   })
-                  .catch(() => setRestarting(false));
+                  .catch((err) => {
+                    setRestarting(false);
+                    setError(err instanceof Error ? err.message : 'Restart failed');
+                  });
               }}
               disabled={restarting}
               className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:cursor-default disabled:opacity-60"
@@ -472,6 +480,10 @@ export function SettingsModal({
                 <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
                   <FolderCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>Vault connected</span>
+                </span>
+              ) : !settings?.vaultConfigured ? (
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Not configured (optional)
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">

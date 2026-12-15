@@ -29,10 +29,21 @@ export function AwayToggle() {
 
   useEffect(() => {
     refresh();
-    const poll = window.setInterval(refresh, 15000);
+    // Live changes arrive over the WebSocket (App re-sends them as atrium:away);
+    // check again when the page comes back, in case it missed some while asleep
+    const onAway = (e: Event) => {
+      const next = (e as CustomEvent<AwayState>).detail;
+      if (next) setAway(next);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('atrium:away', onAway);
+    document.addEventListener('visibilitychange', onVisible);
     const tick = window.setInterval(() => setNow(Date.now()), 30000);
     return () => {
-      window.clearInterval(poll);
+      window.removeEventListener('atrium:away', onAway);
+      document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(tick);
     };
   }, [refresh]);

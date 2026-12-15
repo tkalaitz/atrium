@@ -24,7 +24,8 @@
     "service:logs": "tail -f ~/Library/Logs/Atrium/server.log",
     "service:stop": "launchctl bootout gui/$(id -u)/com.atrium.server",
     "service:start": "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.atrium.server.plist",
-    "app:build": "./scripts/build-mac-app.sh"
+    "app:build": "./scripts/build-mac-app.sh",
+    "test": "npm run test --workspace=server"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

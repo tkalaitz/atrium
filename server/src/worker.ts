@@ -3,6 +3,7 @@ import path from 'node:path';
 import { childPath, findBin } from './bins.js';
 import { personRef } from './config.js';
 import { db, getRoomBySlug, postMessage } from './db.js';
+import { atriumEvents } from './events.js';
 import { getHandoff, handoffRoom, setHandoffStatus, setHandoffTarget, type Handoff } from './handoffs.js';
 import { workFolder } from './runner.js';
 
@@ -183,6 +184,9 @@ function kill(run: Active): void {
 /** After a restart nothing is running: mark leftovers as failed. */
 export function recoverWorkers(): void {
   db.prepare(`UPDATE handoffs SET status = 'failed' WHERE status IN ('running', 'queued')`).run();
+  atriumEvents.on('room:deleted', ({ roomSlug }) => {
+    stopWorker(roomSlug);
+  });
 }
 
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);

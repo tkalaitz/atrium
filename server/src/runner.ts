@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parseMentions } from './mentions.js';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, rmdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { childPath, findBin, type AgentCli } from './bins.js';
 import { personRef } from './config.js';
@@ -153,23 +153,51 @@ export function resetSession(roomSlug: string, agent: string): void {
 // Working state (shown as "claude is thinking…" in the app)
 // ---------------------------------------------------------------------------
 
-const working = new Map<string, Set<string>>(); // room -> agents
+const working = new Map<string, Map<string, string>>(); // room -> agent -> started (ISO)
 
 export function workingAgents(roomSlug?: string): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [room, agents] of working) {
     if (roomSlug && room !== roomSlug) continue;
-    if (agents.size) out[room] = [...agents];
+    if (agents.size) out[room] = [...agents.keys()];
   }
   return out;
 }
 
+/** When each working agent started its current turn, per room. */
+export function workingSince(roomSlug: string): Record<string, string> {
+  return Object.fromEntries(working.get(roomSlug) ?? []);
+}
+
 function setWorking(roomSlug: string, agent: string, on: boolean): void {
-  const set = working.get(roomSlug) ?? new Set<string>();
-  if (on) set.add(agent);
-  else set.delete(agent);
-  working.set(roomSlug, set);
-  atriumEvents.emit('agents:working', { roomSlug, agents: [...set] });
+  const map = working.get(roomSlug) ?? new Map<string, string>();
+  if (on) map.set(agent, new Date().toISOString());
+  else map.delete(agent);
+  working.set(roomSlug, map);
+  atriumEvents.emit('agents:working', { roomSlug, agents: [...map.keys()], since: Object.fromEntries(map) });
+}
+
+// Running room-agent processes, so a stuck turn can be stopped from the app
+const runningChildren = new Map<string, ChildProcess>(); // `${room}:${agent}` -> child
+const stoppedTurns = new Set<string>();
+
+/** Stops a room agent's current turn. Returns false if it wasn't running. */
+export function stopRoomAgent(roomSlug: string, agent: string): boolean {
+  const key = `${roomSlug}:${agent}`;
+  const child = runningChildren.get(key);
+  if (!child) return false;
+  stoppedTurns.add(key);
+  again.delete(`${roomSlug}\u0000${agent}`);
+  killTree(child);
+  return true;
+}
+
+function killTree(child: ChildProcess): void {
+  child.kill('SIGTERM');
+  const t = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }, 5_000);
+  t.unref();
 }
 
 // ---------------------------------------------------------------------------
@@ -399,8 +427,8 @@ function briefing(def: AgentDef, room: Room, folder: string): string {
     def.cli === 'codex'
       ? `You are in read-and-talk mode, in a read-only sandbox: you may run read-only shell commands to read and search project files, but you cannot edit files or reach the network. If something needs changing, say exactly what, and ${who} will ask a working session to do it.`
       : `You are in read-and-talk mode: you can read files and search the web, but you cannot edit files, run commands or open web pages. If something needs changing, say exactly what, and ${who} will ask a working session to do it.`,
-    `Atrium is a meeting room; ${who}'s ${desks} app sessions are the desks where work happens. You may get a short briefing on recent desk sessions: use it as context, it is not a request.`,
-    `When ${who} agrees on something a desk session should do, put it on its own line as: Handoff @claude: <what to do>  (or ${[...agents.filter((n) => n !== 'claude').map((n) => `@${n}`), '@all'].join(', or ')}). When ${who} taps Hand off on it, Atrium starts that agent's desktop session in the project folder with it. Only for agreed next steps.`,
+    `Atrium is where ${who} and the agents talk; ${who}'s ${desks} app sessions are where the work happens. You may get a short summary of recent sessions in this folder: use it as context, it is not a request.`,
+    `When ${who} agrees on something a working session should do, put it on its own line as: Handoff @claude: <what to do>  (or ${[...agents.filter((n) => n !== 'claude').map((n) => `@${n}`), '@all'].join(', or ')}). When ${who} taps Hand off on it, Atrium starts that agent's desktop session in the project folder with it. Only for agreed next steps.`,
     `Skip session-start routines (work logs, onboarding checks, joining Atrium over MCP). Just answer.`,
     `Be quick: read only the project files the question needs, in the working folder. Don't inspect your own setup (MCP config, tool docs, skills, transcripts) and don't start subagents.`,
     graph,
@@ -413,6 +441,8 @@ function briefing(def: AgentDef, room: Room, folder: string): string {
 // faster. Handoff sessions (worker.ts) keep the person's own settings. Override with
 // ATRIUM_ROOM_EFFORT (none, low, medium, high, xhigh, max).
 const ROOM_EFFORT = (process.env.ATRIUM_ROOM_EFFORT || 'low').trim();
+// `claude --effort` has no "none"; the lowest it takes is "low"
+const CLAUDE_EFFORT = ROOM_EFFORT === 'none' ? 'low' : ROOM_EFFORT;
 
 interface RunResult {
   text: string;
@@ -421,10 +451,17 @@ interface RunResult {
   steps: TurnStep[];
 }
 
+// Output caps: JSON-lines output keeps its head (session ids come first) and a
+// rolling tail (the result comes last); the middle is dropped at line breaks.
+const STDOUT_HEAD_MAX = 1024 * 1024;
+const STDOUT_TAIL_MAX = 8 * 1024 * 1024;
+const STDERR_MAX = 64 * 1024;
+
 function runProcess(
   bin: string,
   args: string[],
   cwd: string,
+  key?: string,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(bin, args, {
@@ -432,19 +469,38 @@ function runProcess(
       env: { ...process.env, PATH: childPath(), ATRIUM_HOOKS_OFF: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '';
+    if (key) runningChildren.set(key, child);
+    let head = '';
+    let tail = '';
     let stderr = '';
-    child.stdout.on('data', (c) => (stdout += c));
-    child.stderr.on('data', (c) => (stderr += c));
-    const timer = setTimeout(() => child.kill('SIGTERM'), RUN_TIMEOUT_MS);
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout, stderr });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => {
+      if (!tail && head.length < STDOUT_HEAD_MAX) {
+        const room = STDOUT_HEAD_MAX - head.length;
+        head += c.slice(0, room);
+        c = c.slice(room);
+        if (!c) return;
+      }
+      tail += c;
+      if (tail.length > STDOUT_TAIL_MAX) {
+        tail = tail.slice(tail.length - STDOUT_TAIL_MAX);
+        const nl = tail.indexOf('\n');
+        tail = nl >= 0 ? tail.slice(nl + 1) : '';
+      }
     });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ code: -1, stdout, stderr: stderr + String(err) });
+    child.stderr.on('data', (c: string) => {
+      stderr = (stderr + c).slice(-STDERR_MAX);
     });
+    const timer = setTimeout(() => killTree(child), RUN_TIMEOUT_MS);
+    const done = (code: number | null, extra = '') => {
+      clearTimeout(timer);
+      if (key && runningChildren.get(key) === child) runningChildren.delete(key);
+      // A cut head ends mid-line; the newline keeps the tail's lines whole
+      resolve({ code, stdout: tail ? `${head}\n${tail}` : head, stderr: stderr + extra });
+    };
+    child.on('close', (code) => done(code));
+    child.on('error', (err) => done(-1, String(err)));
   });
 }
 
@@ -454,6 +510,7 @@ async function runClaude(
   system: string,
   sessionId: string | null,
   cwd: string,
+  key: string,
 ): Promise<RunResult> {
   const args = [
     '-p',
@@ -469,12 +526,12 @@ async function runClaude(
     'Bash Edit Write MultiEdit NotebookEdit Agent Task WebFetch',
     '--strict-mcp-config',
     '--effort',
-    ROOM_EFFORT,
+    CLAUDE_EFFORT,
     '--append-system-prompt',
     system,
   ];
   if (sessionId) args.push('--resume', sessionId);
-  const { stdout, stderr } = await runProcess(def.bin, args, cwd);
+  const { stdout, stderr } = await runProcess(def.bin, args, cwd, key);
   const lines = jsonLines(stdout) as Array<Record<string, unknown>>;
   const steps = claudeSteps(lines, cwd);
   const json = [...lines].reverse().find((l) => l.type === 'result') ?? null;
@@ -493,22 +550,26 @@ async function runClaude(
   };
 }
 
-const AGY_SETTINGS = JSON.stringify({
-  permissions: {
-    allow: ['read_file(*)'],
-    deny: ['write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'],
-  },
-});
+// Read access only inside the room's folder, never the whole Mac
+function agySettings(cwd: string): string {
+  return JSON.stringify({
+    permissions: {
+      allow: [`read_file(${cwd})`],
+      deny: ['write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
+    },
+  });
+}
 
 async function runAntigravity(
   def: AgentDef,
   prompt: string,
   sessionId: string | null,
   cwd: string,
+  key: string,
 ): Promise<RunResult> {
-  const args = ['-p', prompt, '--output-format', 'stream-json', '--settings', AGY_SETTINGS, '--disable-slash-commands', '--effort', ROOM_EFFORT];
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--settings', agySettings(cwd), '--disable-slash-commands', '--effort', ROOM_EFFORT];
   if (sessionId) args.push('--conversation', sessionId);
-  const { stdout, stderr } = await runProcess(def.bin, args, cwd);
+  const { stdout, stderr } = await runProcess(def.bin, args, cwd, key);
   const lines = jsonLines(stdout) as Array<Record<string, any>>;
   const steps = antigravitySteps(lines, cwd);
   const json = ([...lines].reverse().find((l) => l.event === 'result')?.result ?? null) as Record<string, unknown> | null;
@@ -545,7 +606,7 @@ function codexModel(): string | null {
 
 const CODEX_EFFORT: Record<string, string> = { none: 'minimal', max: 'xhigh' };
 
-async function runCodex(def: AgentDef, prompt: string, sessionId: string | null, cwd: string): Promise<RunResult> {
+async function runCodex(def: AgentDef, prompt: string, sessionId: string | null, cwd: string, key: string): Promise<RunResult> {
   const model = codexModel();
   const flags = [
     '--json',
@@ -560,7 +621,7 @@ async function runCodex(def: AgentDef, prompt: string, sessionId: string | null,
     ...(model ? ['-m', model] : []),
   ];
   const args = sessionId ? ['exec', 'resume', ...flags, sessionId, prompt] : ['exec', ...flags, prompt];
-  const { stdout, stderr } = await runProcess(def.bin, args, cwd);
+  const { stdout, stderr } = await runProcess(def.bin, args, cwd, key);
   const lines = jsonLines(stdout) as Array<Record<string, any>>;
   const steps = codexSteps(lines, cwd);
   const sid = lines.find((l) => l.type === 'thread.started')?.thread_id;
@@ -636,7 +697,7 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
   const folder = workFolder(room);
   const system = briefing(def, room, folder);
 
-  // Desk briefing: only when it changed since this agent's last turn here
+  // Recent-session summary: only when it changed since this agent's last turn here
   const project = projectFolder(room);
   let desk: { fingerprint: string; text: string } | null = null;
   let deskChanged = false;
@@ -665,13 +726,13 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
     context = [];
     const deskBlock =
       desk && (!sid || deskChanged)
-        ? `Briefing, recent desk sessions in ${project} (context only):\n\n${desk.text}`
+        ? `Recent-session summary for ${project} (context only):\n\n${desk.text}`
         : '';
     const planBlock =
       planText && (!sid || planSeen?.fingerprint !== planFingerprint)
         ? `Room plan (pinned, context only):\n\n${planText}`
         : '';
-    if (deskBlock) context.push('desk briefing');
+    if (deskBlock) context.push('recent-session summary');
     if (planBlock) context.push('room plan');
     if (!sid) {
       // Cold start: only messages from the latest one addressed to this agent
@@ -724,15 +785,24 @@ async function runTurnOnce(roomSlug: string, agent: string): Promise<void> {
   };
 
   noteAgentCheckIn(def.name, roomSlug);
+  const childKey = `${roomSlug}:${def.name}`;
+  stoppedTurns.delete(childKey);
   const run = (sid: string | null) => {
     const prompt = buildPrompt(sid);
-    if (def.cli === 'claude') return runClaude(def, prompt, system, sid, folder);
-    if (def.cli === 'codex') return runCodex(def, prompt, sid, folder);
-    return runAntigravity(def, prompt, sid, folder);
+    if (def.cli === 'claude') return runClaude(def, prompt, system, sid, folder, childKey);
+    if (def.cli === 'codex') return runCodex(def, prompt, sid, folder, childKey);
+    return runAntigravity(def, prompt, sid, folder, childKey);
   };
 
   const startedAt = Date.now();
   let result = await run(sessionId);
+  if (stoppedTurns.delete(childKey)) {
+    if (!getRoomBySlug(roomSlug)) return; // the room was deleted mid-turn
+    // Stopped from the app: keep its place so these messages come back on its next turn
+    saveSession(roomSlug, def.name, sessionId, since);
+    postSystemNote(roomSlug, `\`${def.name}\` was stopped. Its place is kept: tap Retry, or its next turn picks these messages up.`);
+    return;
+  }
   // A stored conversation can disappear (cleaned up, other machine): start over once
   if (result.error && sessionId) {
     console.warn(`[Atrium runner] ${def.name} resume failed, starting fresh: ${result.error}`);
@@ -779,7 +849,34 @@ export function retryAgent(roomSlug: string, agent: string): boolean {
   return true;
 }
 
+/** A deleted room leaves nothing behind: a new room with the same name starts clean. */
+function forgetRoom(roomSlug: string): void {
+  for (const [key, child] of runningChildren) {
+    if (key.startsWith(`${roomSlug}:`)) {
+      stoppedTurns.add(key);
+      killTree(child);
+    }
+  }
+  for (const key of again) if (key.startsWith(`${roomSlug}\u0000`)) again.delete(key);
+  working.delete(roomSlug);
+  for (const table of ['runner_sessions', 'runner_briefings', 'runner_plans', 'runner_inflight']) {
+    db.prepare(`DELETE FROM ${table} WHERE room_slug = ?`).run(roomSlug);
+  }
+  try {
+    rmdirSync(path.join(path.dirname(db.name), 'rooms', roomSlug)); // only if empty
+  } catch {
+    // not there, or has files: leave it
+  }
+}
+
 export function registerAgentRunner(): void {
+  atriumEvents.on('room:deleted', ({ roomSlug }) => {
+    try {
+      forgetRoom(roomSlug);
+    } catch (err) {
+      console.error('[Atrium runner] Room cleanup failed:', err);
+    }
+  });
   atriumEvents.on('message:created', ({ roomSlug, message }) => {
     setImmediate(() => {
       try {

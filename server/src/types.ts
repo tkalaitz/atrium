@@ -1,5 +1,3 @@
-export type TaskStatus = 'open' | 'in_progress' | 'done';
-
 export interface Room {
   id: number;
   slug: string;
@@ -9,7 +7,6 @@ export interface Room {
   created_at: string;
   updated_at: string;
   message_count?: number;
-  open_task_count?: number;
   latest_message_id?: number;
 }
 
@@ -36,19 +33,6 @@ export interface TurnDetails {
   context: string[];
   steps: TurnStep[];
   seconds: number;
-}
-
-export interface Task {
-  id: number;
-  room_id: number;
-  room_slug?: string;
-  title: string;
-  description: string;
-  status: TaskStatus;
-  assignee: string | null;
-  created_by: string;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface Participant {

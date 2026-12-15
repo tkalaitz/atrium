@@ -7,6 +7,7 @@ import { RightPane } from './components/RightPane';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { api } from './lib/api';
+import { useMediaQuery } from './hooks/useMediaQuery';
 import type {
   AtriumSettings,
   Message,
@@ -15,6 +16,17 @@ import type {
   Room,
   Handoff,
 } from './types';
+
+/** #general first, then most recently active (same order as the server's list). */
+function sortRooms(list: Room[]): Room[] {
+  return [...list].sort((a, b) => {
+    if (a.slug === 'general') return -1;
+    if (b.slug === 'general') return 1;
+    return (b.updated_at ?? '').localeCompare(a.updated_at ?? '');
+  });
+}
+
+const PAGE_SIZE = 200;
 
 function getInitialTheme(): boolean {
   const stored = localStorage.getItem('atrium.theme');
@@ -67,10 +79,17 @@ export function App() {
   const [planMarkdown, setPlanMarkdown] = useState<string>('');
   // Atrium agents answering right now, per room
   const [working, setWorking] = useState<Record<string, string[]>>({});
+  const [workingSince, setWorkingSince] = useState<Record<string, Record<string, string>>>({});
+  // Older messages above the loaded page
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  // One Sidebar / RightPane at a time: docked on wide screens, a drawer otherwise
+  const sidebarDocked = useMediaQuery('(min-width: 768px)');
+  const planDocked = useMediaQuery('(min-width: 1024px)');
   // Unread message tracking per room (persisted via lastReadMessageId + live counts)
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
   const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
-  // Handoffs (meeting -> desk sessions) for the open room
+  // Handoffs (room -> working sessions) for the open room
   const [handoffs, setHandoffs] = useState<Handoff[]>([]);
   const [handoffsVersion, setHandoffsVersion] = useState(0);
   const [planUpdatedAt, setPlanUpdatedAt] = useState<string>('');
@@ -106,7 +125,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    api.getWorking().then((r) => setWorking(r.working)).catch(() => {});
+    api
+      .getWorking()
+      .then((r) => {
+        setWorking(r.working);
+        setWorkingSince(r.since ?? {});
+      })
+      .catch(() => {});
   }, [wsConnected]);
 
   useEffect(() => {
@@ -261,12 +286,13 @@ export function App() {
     setLoadingMessages(true);
     try {
       const [msgRes, planRes, participantsRes] = await Promise.all([
-        api.getMessages(slug, 200),
+        api.getMessages(slug, PAGE_SIZE),
         api.getPlan(slug),
         api.listParticipants(slug),
       ]);
       if (activeRoomRef.current !== slug) return;
       setMessages(msgRes.messages);
+      setHasEarlier(Boolean(msgRes.has_more));
       setPlanMarkdown(planRes.plan_markdown);
       setPlanUpdatedAt(planRes.updated_at);
       setParticipants(participantsRes.participants);
@@ -366,7 +392,7 @@ export function App() {
             case 'room:created': {
               const room = packet.payload.room as Room;
               setRooms((prev) =>
-                prev.some((r) => r.id === room.id) ? prev : [...prev, room]
+                prev.some((r) => r.id === room.id) ? prev : sortRooms([...prev, room])
               );
               break;
             }
@@ -390,17 +416,19 @@ export function App() {
               const message = packet.payload.message as Message;
               const isSystem = message.sender_role.toLowerCase() === 'system';
               setRooms((prev) =>
-                prev.map((r) =>
-                  r.slug === roomSlug
-                    ? {
-                        ...r,
-                        message_count: (r.message_count ?? 0) + 1,
-                        latest_message_id: isSystem
-                          ? r.latest_message_id
-                          : Math.max(r.latest_message_id ?? 0, message.id),
-                        updated_at: message.created_at,
-                      }
-                    : r
+                sortRooms(
+                  prev.map((r) =>
+                    r.slug === roomSlug
+                      ? {
+                          ...r,
+                          message_count: (r.message_count ?? 0) + 1,
+                          latest_message_id: isSystem
+                            ? r.latest_message_id
+                            : Math.max(r.latest_message_id ?? 0, message.id),
+                          updated_at: message.created_at,
+                        }
+                      : r
+                  )
                 )
               );
               if (roomSlug === activeRoomRef.current) {
@@ -445,8 +473,18 @@ export function App() {
               break;
             }
             case 'agents:working': {
-              const { roomSlug, agents } = packet.payload as { roomSlug: string; agents: string[] };
+              const { roomSlug, agents, since } = packet.payload as {
+                roomSlug: string;
+                agents: string[];
+                since?: Record<string, string>;
+              };
               setWorking((prev) => ({ ...prev, [roomSlug]: agents }));
+              setWorkingSince((prev) => ({ ...prev, [roomSlug]: since ?? {} }));
+              break;
+            }
+            case 'away:updated': {
+              // AwayToggle listens for this instead of polling
+              window.dispatchEvent(new CustomEvent('atrium:away', { detail: packet.payload.away }));
               break;
             }
             case 'handoffs:updated': {
@@ -513,6 +551,38 @@ export function App() {
     if (window.innerWidth < 768) {
       setLeftCollapsed(true);
     }
+  };
+
+  const handleLoadEarlier = async () => {
+    const slug = activeRoomSlug;
+    const oldest = messages[0]?.id;
+    if (!oldest || loadingEarlier) return;
+    setLoadingEarlier(true);
+    const el = document.querySelector<HTMLElement>('[role="log"]')?.parentElement ?? null;
+    const fromBottom = el ? el.scrollHeight - el.scrollTop : 0;
+    try {
+      const res = await api.getMessages(slug, PAGE_SIZE, oldest);
+      if (activeRoomRef.current !== slug) return;
+      setMessages((prev) => {
+        const have = new Set(prev.map((m) => m.id));
+        return [...res.messages.filter((m) => !have.has(m.id)), ...prev];
+      });
+      setHasEarlier(Boolean(res.has_more));
+      // Keep the view where it was while older messages appear above
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = el.scrollHeight - fromBottom;
+      });
+    } catch (err) {
+      showToast(`Couldn't load earlier messages: ${(err as Error).message}`);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  const handleEditRoom = async (patch: { name?: string; project_path?: string | null }) => {
+    const res = await api.updateRoom(activeRoomSlug, patch);
+    setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+    showToast('Room updated');
   };
 
   const handleDeleteRoom = async (slug: string) => {
@@ -608,35 +678,12 @@ export function App() {
 
   return (
     <div className="relative flex h-full w-full overflow-hidden">
-      {/* Desktop Left Sidebar */}
-      {!leftCollapsed && (
-        <div className="hidden md:flex h-full">
-          <Sidebar
-            rooms={rooms}
-            activeRoomSlug={activeRoomSlug}
-            unreadByRoom={unreadByRoom}
-            workingByRoom={working}
-            participants={participants}
-            settings={settings}
-            isDark={isDark}
-            onSelectRoom={handleSelectRoom}
-            onCreateRoom={handleCreateRoom}
-            onDeleteRoom={handleDeleteRoom}
-            onInsertMention={handleInsertMentionFromSidebar}
-            onOpenImportProjects={() => setImportProjectsOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onToggleTheme={() => setIsDark((d) => !d)}
-            onCollapse={() => setLeftCollapsed(true)}
-          />
-        </div>
-      )}
-
-      {/* Mobile Left Drawer (< 768px) */}
+      {/* Left Sidebar: docked from 768px, a drawer below (one instance either way) */}
       {!leftCollapsed && (
         <div
-          className="fixed inset-0 z-40 flex md:hidden bg-black/45"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setLeftCollapsed(true);
+          className={sidebarDocked ? 'flex h-full' : 'fixed inset-0 z-40 flex bg-black/45'}
+          onClick={(e) => {
+            if (!sidebarDocked && e.target === e.currentTarget) setLeftCollapsed(true);
           }}
         >
           <Sidebar
@@ -652,11 +699,11 @@ export function App() {
             onDeleteRoom={handleDeleteRoom}
             onInsertMention={handleInsertMentionFromSidebar}
             onOpenImportProjects={() => {
-              setLeftCollapsed(true);
+              if (!sidebarDocked) setLeftCollapsed(true);
               setImportProjectsOpen(true);
             }}
             onOpenSettings={() => {
-              setLeftCollapsed(true);
+              if (!sidebarDocked) setLeftCollapsed(true);
               setSettingsOpen(true);
             }}
             onToggleTheme={() => setIsDark((d) => !d)}
@@ -679,6 +726,14 @@ export function App() {
         loadingMessages={loadingMessages}
         participants={participants}
         workingAgents={activeRoom ? (working[activeRoom.slug] ?? []) : []}
+        workingSince={activeRoom ? (workingSince[activeRoom.slug] ?? {}) : {}}
+        onStopAgent={(agent) => {
+          if (activeRoomSlug) void api.stopAgent(activeRoomSlug, agent).catch((err) => window.alert((err as Error).message));
+        }}
+        hasEarlier={hasEarlier}
+        loadingEarlier={loadingEarlier}
+        onLoadEarlier={() => void handleLoadEarlier()}
+        onEditRoom={handleEditRoom}
         handoffs={handoffs}
         onHandOff={(msg, agents) => {
           void api.handOff(activeRoomSlug, msg.id, agents, targetFor()).catch((err) => window.alert((err as Error).message));
@@ -695,7 +750,7 @@ export function App() {
           }
         }}
         onStopWorker={() => {
-          if (activeRoomSlug && window.confirm('Stop the Claude session working on a handoff from this room? Files it already changed stay changed.')) {
+          if (activeRoomSlug && window.confirm('Stop the session working on a handoff from this room? Files it already changed stay changed.')) {
             void api.stopWorker(activeRoomSlug).catch(() => {});
           }
         }}
@@ -724,27 +779,12 @@ export function App() {
         onPromoteMessage={openPromoteForMessage}
       />
 
-      {/* Desktop Right Pane (>= 1024px) */}
-      {!rightCollapsed && (
-        <div className="hidden lg:flex h-full">
-          <RightPane
-            room={activeRoom}
-            planMarkdown={planMarkdown}
-            planUpdatedAt={planUpdatedAt}
-            isDark={isDark}
-            onSavePlan={handleSavePlan}
-            onPromotePlan={openPromoteForPlan}
-            onCollapse={() => setRightCollapsed(true)}
-          />
-        </div>
-      )}
-
-      {/* Tablet / Mobile Right Drawer (< 1024px) */}
+      {/* Plan pane: docked from 1024px, a drawer below (one instance either way) */}
       {!rightCollapsed && (
         <div
-          className="fixed inset-0 z-40 flex justify-end lg:hidden bg-black/45"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRightCollapsed(true);
+          className={planDocked ? 'flex h-full' : 'fixed inset-0 z-40 flex justify-end bg-black/45'}
+          onClick={(e) => {
+            if (!planDocked && e.target === e.currentTarget) setRightCollapsed(true);
           }}
         >
           <RightPane

@@ -12,6 +12,7 @@ import {
   Send,
   Square,
   RotateCcw,
+  Pencil,
 } from 'lucide-react';
 import { formatRelativeTime, getParticipantPalette } from '../lib/identity';
 import type { Handoff, Message, Participant, Room } from '../types';
@@ -28,7 +29,17 @@ interface ChatPaneProps {
   participants: Participant[];
   /** Atrium agents answering in this room right now. */
   workingAgents: string[];
-  /** Handoffs from this room to desk sessions. */
+  /** When each working agent started its current turn (ISO), if known. */
+  workingSince: Record<string, string>;
+  /** Stops a room agent's current turn. */
+  onStopAgent: (agent: string) => void;
+  /** True when older messages exist above the loaded ones. */
+  hasEarlier: boolean;
+  loadingEarlier: boolean;
+  onLoadEarlier: () => void;
+  /** Rename the room or change its project folder. */
+  onEditRoom: (patch: { name?: string; project_path?: string | null }) => Promise<void>;
+  /** Handoffs from this room to working sessions. */
   handoffs: Handoff[];
   onHandOff: (message: Message, agents: string[]) => void;
   onApproveHandoff: (id: number) => void;
@@ -64,6 +75,22 @@ const CLAUDE_START_CONFIRM =
   'Start a Claude session in the project folder now? It runs on the Mac in the background, edits files and runs commands, and opens in the Claude app when done.';
 const needsConfirm = (agent: string) => agent === 'claude' && !ON_MAC;
 
+const AGENT_LABEL: Record<string, string> = { claude: 'Claude', antigravity: 'Antigravity', codex: 'Codex' };
+const agentLabel = (agent: string) => AGENT_LABEL[agent] ?? agent.charAt(0).toUpperCase() + agent.slice(1);
+
+function handoffHint(agent: string): string {
+  if (agent === 'claude') {
+    return ON_MAC
+      ? 'Opens a new Claude session here, filled in for the project folder; press Send there'
+      : 'Starts a Claude session on the Mac now; it opens in the Claude app when done';
+  }
+  return ON_MAC
+    ? `Opens the ${agentLabel(agent)} app with this step filled in; press Send there`
+    : `Opens the ${agentLabel(agent)} app on the Mac with this step filled in; it waits there until you send it`;
+}
+
+const HANDOFF_AGENTS = ['claude', 'antigravity', 'codex'];
+
 export function ChatPane({
   room,
   messages,
@@ -71,6 +98,12 @@ export function ChatPane({
   firstUnreadId,
   participants,
   workingAgents,
+  workingSince,
+  onStopAgent,
+  hasEarlier,
+  loadingEarlier,
+  onLoadEarlier,
+  onEditRoom,
   handoffs,
   onHandOff,
   onApproveHandoff,
@@ -113,23 +146,57 @@ export function ChatPane({
     (h) => h.status === 'running' || h.status === 'queued'
   );
   const hasActiveProcess = workingAgents.length > 0 || activeHandoffs.length > 0;
-  const activeKey = `${room?.slug ?? ''}:${workingAgents.join(',')}:${activeHandoffs
-    .map((h) => `${h.id}:${h.status}`)
-    .join(',')}`;
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-
+  // Each process keeps its own start time; agents seen without one start counting now
+  const firstSeenRef = useRef<Record<string, number>>({});
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!hasActiveProcess) {
-      setElapsedSeconds(0);
+      firstSeenRef.current = {};
       return;
     }
-    const startedAt = Date.now();
-    setElapsedSeconds(0);
-    const timer = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
-    }, 1000);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [hasActiveProcess, activeKey]);
+  }, [hasActiveProcess]);
+  const startOf = (key: string, iso?: string | null): number => {
+    const t = iso ? Date.parse(iso) : NaN;
+    if (Number.isFinite(t)) return t;
+    const seen = firstSeenRef.current;
+    if (seen[key] === undefined) seen[key] = Date.now();
+    return seen[key];
+  };
+  const elapsedFor = (key: string, iso?: string | null) =>
+    Math.max(0, Math.floor((now - startOf(key, iso)) / 1000));
+
+  // Close the ↺ and Hand off menus on outside click, Escape, or a room switch
+  const [freshMenu, setFreshMenu] = useState(false);
+  const [editingRoom, setEditingRoom] = useState(false);
+  useEffect(() => {
+    setHandOffFor(null);
+    setFreshMenu(false);
+    setEditingRoom(false);
+  }, [room?.slug]);
+  useEffect(() => {
+    if (handOffFor === null && !freshMenu) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element | null)?.closest?.('[data-popover]')) {
+        setHandOffFor(null);
+        setFreshMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setHandOffFor(null);
+        setFreshMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [handOffFor, freshMenu]);
 
   const formatElapsed = (secs: number) => {
     if (secs < 60) return `${secs}s`;
@@ -144,6 +211,19 @@ export function ChatPane({
       el.scrollTop = el.scrollHeight;
     }
   }, [messages.length, workingAgents.length, activeHandoffs.length, room?.slug]);
+
+  // When the viewport shrinks (e.g. iOS keyboard opens), keep pinned to bottom if we were there
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (stickToBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Opening a room: land on the first unread message, or at the bottom
   const positionedRef = useRef<string | null>(null);
@@ -169,12 +249,13 @@ export function ChatPane({
     }
   }, [room?.slug, loadingMessages, messages.length, firstUnreadId]);
 
-  // Auto-grow textarea cleanly up to 180px
+  // Auto-grow textarea cleanly (tighter cap on mobile so feed stays readable above keyboard)
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
+    const maxHeight = window.innerWidth < 640 ? 112 : 180;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
+    ta.style.height = `${Math.min(ta.scrollHeight, maxHeight)}px`;
   }, [composerValue]);
 
   const insertMention = (handle: string) => {
@@ -191,11 +272,11 @@ export function ChatPane({
   const [isTouch] = useState(
     () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true,
   );
-  // Agent whose "fresh conversation" menu is open
-  const [freshMenu, setFreshMenu] = useState(false);
   const roomAgents = participants
     .filter((p) => p.transport === 'atrium' && p.role !== 'worker')
     .map((p) => p.name);
+  // Hand off only to agents installed on this Mac (all three if we can't tell yet)
+  const handoffAgents = HANDOFF_AGENTS.filter((a) => roomAgents.length === 0 || roomAgents.includes(a));
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isTouch) return;
@@ -228,9 +309,13 @@ export function ChatPane({
     >
       {/* Room Header */}
       <header
-        className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:px-4"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        className="shrink-0"
+        style={{
+          borderBottom: '1px solid var(--border-subtle)',
+          paddingTop: 'env(safe-area-inset-top)',
+        }}
       >
+        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           {leftCollapsed && (
             <button
@@ -272,6 +357,19 @@ export function ChatPane({
             >
               {room?.name ?? 'Loading...'}
             </h1>
+            {room && (
+              <button
+                type="button"
+                onClick={() => setEditingRoom((v) => !v)}
+                aria-expanded={editingRoom}
+                className="shrink-0 rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+                title="Rename this room or change its project folder"
+                aria-label="Edit room"
+              >
+                <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -292,7 +390,7 @@ export function ChatPane({
 
           {/* Start an agent's background conversation over */}
           {roomAgents.length > 0 && (
-            <span className="relative">
+            <span className="relative" data-popover="">
               <button
                 type="button"
                 onClick={() => setFreshMenu((v) => !v)}
@@ -370,7 +468,20 @@ export function ChatPane({
             )}
           </button>
         </div>
+        </div>
       </header>
+
+      {editingRoom && room && (
+        <RoomEditor
+          key={room.slug}
+          room={room}
+          onCancel={() => setEditingRoom(false)}
+          onSave={async (patch) => {
+            await onEditRoom(patch);
+            setEditingRoom(false);
+          }}
+        />
+      )}
 
       {/* A room without a project folder: say so, and pick where its handoffs go */}
       {handoffTarget !== null && (
@@ -378,7 +489,7 @@ export function ChatPane({
           className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-[11px] sm:px-4"
           style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border-subtle)' }}
         >
-          <span>No project folder here, so agents get no desk briefing.</span>
+          <span>No project folder here, so agents get no recent-session summary.</span>
           {projectRooms.length > 0 ? (
             <label className="inline-flex items-center gap-1.5">
               <span>Handoffs go to</span>
@@ -467,7 +578,22 @@ export function ChatPane({
               </p>
             </div>
           ) : (
-            messages.map((msg) => {
+            <>
+            {hasEarlier && (
+              <div className="flex justify-center pb-2">
+                <button
+                  type="button"
+                  onClick={onLoadEarlier}
+                  disabled={loadingEarlier}
+                  className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-60"
+                  style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+                >
+                  {loadingEarlier && <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} aria-hidden="true" />}
+                  Load earlier messages
+                </button>
+              </div>
+            )}
+            {messages.map((msg) => {
               const role = msg.sender_role.trim().toLowerCase();
               if (role === 'system') {
                 // System notes: a quiet centered line, not a full message
@@ -475,13 +601,13 @@ export function ChatPane({
                   <div
                     key={msg.id}
                     role="note"
-                    className="atrium-system-note mx-auto max-w-xl px-3 py-1.5 text-center text-[11px] leading-snug"
+                    className="atrium-system-note mx-auto max-w-xl px-3 py-1.5 text-center text-xs sm:text-[11px] leading-snug"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <MarkdownView content={msg.content} isDark={isDark} onMentionClick={insertMention} />
                     {(() => {
                       // Retry on a "couldn't answer" note, until that agent posts again
-                      const failed = /^`([a-z0-9._-]+)` couldn't answer/i.exec(msg.content)?.[1]?.toLowerCase();
+                      const failed = /^`([a-z0-9._-]+)` (?:couldn't answer|was stopped)/i.exec(msg.content)?.[1]?.toLowerCase();
                       if (!failed) return null;
                       const later = messages.some(
                         (m) => m.id > msg.id && (m.sender_name.toLowerCase() === failed || (m.sender_role === 'system' && m.content.toLowerCase().startsWith(`\`${failed}\``))),
@@ -530,40 +656,46 @@ export function ChatPane({
                     <time
                       dateTime={msg.created_at}
                       title={new Date(msg.created_at).toLocaleString()}
-                      className="text-[11px] tabular-nums"
+                      className="text-xs sm:text-[11px] tabular-nums"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {formatRelativeTime(msg.created_at)}
                     </time>
                   </div>
 
-                  {/* Message actions: Reply (@mention) + Promote to Obsidian */}
+                  {/* Message actions: Reply (@mention) + Hand off + Promote to Obsidian */}
                   <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                     {msg.sender_role !== 'system' && msg.sender_role !== 'worker' && (
                       <button
                         type="button"
+                        data-compact-touch=""
                         onClick={() => insertMention(msg.sender_name)}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded p-1.5 sm:px-1.5 sm:py-0.5 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         style={{ color: 'var(--text-secondary)' }}
                         title={`Mention @${msg.sender_name}`}
                         aria-label={`Mention @${msg.sender_name}`}
                       >
-                        <AtSign className="h-3 w-3" strokeWidth={1.75} />
+                        <AtSign className="h-3.5 w-3.5 sm:h-3 sm:w-3" strokeWidth={1.75} />
                         <span className="hidden md:inline">Mention</span>
                       </button>
                     )}
 
                     {!handoffs.some((h) => h.message_id === msg.id && h.status === 'proposed') && (
-                    <span className="relative inline-flex">
+                    <span className="relative inline-flex" data-popover="">
                       <button
                         type="button"
+                        data-compact-touch=""
                         onClick={() => setHandOffFor(handOffFor === msg.id ? null : msg.id)}
                         aria-expanded={handOffFor === msg.id}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-1 sm:py-0.5 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         style={{ color: 'var(--text-secondary)' }}
-                        title="Hand this off to a desktop session in the project folder"
+                        title={
+                          isTouch
+                            ? 'Hand this off to a session on the Mac. Claude runs there in the background; Antigravity and Codex open as a draft on the Mac for you to send.'
+                            : 'Hand this off to a working session in the project folder'
+                        }
                       >
-                        <CornerDownRight className="h-3 w-3" strokeWidth={1.75} />
+                        <CornerDownRight className="h-3.5 w-3.5 sm:h-3 sm:w-3" strokeWidth={1.75} />
                         <span>Hand off</span>
                       </button>
                       {handOffFor === msg.id && (
@@ -571,26 +703,21 @@ export function ChatPane({
                           className="absolute right-0 top-full z-10 mt-1 flex gap-1 rounded-md p-1 shadow-sm"
                           style={{ backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
                         >
-                          {[
-                            ['Claude', ['claude']],
-                            ['Antigravity', ['antigravity']],
-                            ['Codex', ['codex']],
-                          ].map(([label, agents]) => (
+                          {handoffAgents.map((agent) => (
                             <button
-                              key={label as string}
+                              key={agent}
                               type="button"
+                              data-compact-touch=""
+                              title={handoffHint(agent)}
                               onClick={() => {
                                 setHandOffFor(null);
-                                if (
-                                  !(agents as string[]).some(needsConfirm) ||
-                                  window.confirm(CLAUDE_START_CONFIRM)
-                                ) {
-                                  onHandOff(msg, agents as string[]);
+                                if (!needsConfirm(agent) || window.confirm(CLAUDE_START_CONFIRM)) {
+                                  onHandOff(msg, [agent]);
                                 }
                               }}
-                              className="whitespace-nowrap rounded px-2 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                              className="whitespace-nowrap rounded px-2.5 py-1.5 sm:px-2 sm:py-1 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              {label as string}
+                              {agentLabel(agent)}
                             </button>
                           ))}
                         </span>
@@ -600,13 +727,15 @@ export function ChatPane({
 
                     <button
                       type="button"
+                      data-compact-touch=""
                       onClick={() => onPromoteMessage(msg)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded p-1.5 sm:px-1.5 sm:py-0.5 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       style={{ color: 'var(--text-secondary)' }}
                       title="Promote message to Obsidian Vault"
+                      aria-label="Promote message to Obsidian Vault"
                     >
-                      <BookUp className="h-3 w-3" strokeWidth={1.75} />
-                      <span>Promote to Obsidian</span>
+                      <BookUp className="h-3.5 w-3.5 sm:h-3 sm:w-3" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Promote to Obsidian</span>
                     </button>
                   </div>
                 </div>
@@ -629,7 +758,7 @@ export function ChatPane({
                       .map((h) => (
                         <li
                           key={h.id}
-                          className="inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11px]"
+                          className="inline-flex max-w-full items-center gap-1.5 rounded px-2 py-1 sm:px-1.5 sm:py-0.5 text-xs sm:text-[11px]"
                           style={{
                             border: '1px solid var(--border-subtle)',
                             color: ['delivered', 'done', 'stopped'].includes(h.status) ? 'var(--text-muted)' : 'var(--text-secondary)',
@@ -640,6 +769,7 @@ export function ChatPane({
                           {h.status === 'proposed' ? (
                             <button
                               type="button"
+                              data-compact-touch=""
                               onClick={() => {
                                 if (!needsConfirm(h.agent) || window.confirm(`${CLAUDE_START_CONFIRM}\n\n${h.content}`)) {
                                   onApproveHandoff(h.id);
@@ -648,20 +778,14 @@ export function ChatPane({
                               className="min-w-0 cursor-pointer truncate rounded px-0.5 font-medium hover:bg-[var(--bg-hover)]"
                               style={{ color: 'var(--text-primary)' }}
                               aria-label={`Hand off to ${h.agent}: ${h.content.slice(0, 80)}`}
-                              title={`${
-                                h.agent === 'claude'
-                                  ? ON_MAC
-                                    ? 'Opens a new Claude session here, filled in for the project folder; press Send there'
-                                    : 'Starts a Claude session on the Mac now; it opens in the Claude app when done'
-                                  : 'Opens the Antigravity app with this step filled in'
-                              }\n\n${h.content}`}
+                              title={`${handoffHint(h.agent)}\n\n${h.content}`}
                             >
-                              {`Hand off to ${h.agent === 'claude' ? 'Claude' : 'Antigravity'}`}
+                              {`Hand off to ${agentLabel(h.agent)}`}
                               {h.target_room && h.target_room !== h.room_slug ? ` → #${h.target_room}` : ''}
                             </button>
                           ) : (
                             <span className="min-w-0 truncate">
-                              {`${h.agent === 'claude' ? 'Claude' : 'Antigravity'} · ${
+                              {`${agentLabel(h.agent)} · ${
                                 h.status === 'delivered' ? 'opened in its app' : `handoff #${h.id} · ${h.status}`
                               }`}
                               {h.target_room && h.target_room !== h.room_slug ? ` → #${h.target_room}` : ''}
@@ -670,12 +794,13 @@ export function ChatPane({
                           {h.status === 'proposed' && (
                             <button
                               type="button"
+                              data-compact-touch=""
                               onClick={() => onCancelHandoff(h.id)}
-                              className="cursor-pointer rounded hover:bg-[var(--bg-hover)]"
+                              className="cursor-pointer rounded p-0.5 hover:bg-[var(--bg-hover)]"
                               aria-label={`Cancel handoff to ${h.agent}`}
                               title="Cancel"
                             >
-                              <X className="h-3 w-3" strokeWidth={1.75} />
+                              <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" strokeWidth={1.75} />
                             </button>
                           )}
                         </li>
@@ -685,7 +810,8 @@ export function ChatPane({
               </article>
               </React.Fragment>
               );
-            })
+            })}
+            </>
           )}
 
           {/* Active process indicator inside the feed when waiting on a coding agent */}
@@ -729,11 +855,25 @@ export function ChatPane({
                         Working on a response…
                       </span>
                     </div>
-                    <span
-                      className="shrink-0 font-mono text-[11px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {formatElapsed(elapsedSeconds)}
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className="font-mono text-[11px] tabular-nums"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {formatElapsed(elapsedFor(`agent:${agent}`, workingSince[agent]))}
+                      </span>
+                      <button
+                        type="button"
+                        data-compact-touch=""
+                        onClick={() => onStopAgent(agent)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-1 sm:py-0.5 text-xs sm:text-[11px] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-input)' }}
+                        title={`Stop ${agent}'s turn; its place is kept`}
+                        aria-label={`Stop ${agent}`}
+                      >
+                        <Square className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                        <span>Stop</span>
+                      </button>
                     </span>
                   </div>
                 );
@@ -755,7 +895,7 @@ export function ChatPane({
                       aria-hidden="true"
                     />
                     <AgentBadge
-                      name={`${h.agent} desk`}
+                      name={`${h.agent} session`}
                       role="worker"
                       isDark={isDark}
                       showRole={false}
@@ -774,7 +914,7 @@ export function ChatPane({
                     className="shrink-0 font-mono text-[11px] tabular-nums"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {formatElapsed(elapsedSeconds)}
+                    {formatElapsed(elapsedFor(`handoff:${h.id}`, h.status === 'running' ? h.delivered_at : null))}
                   </span>
                 </div>
               ))}
@@ -785,17 +925,14 @@ export function ChatPane({
 
       {/* Bottom Composer */}
       <div
-        className="shrink-0 px-3 sm:px-6 pt-2 pb-3 sm:pb-4"
-        style={{
-          backgroundColor: 'var(--bg-canvas)',
-          paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
-        }}
+        className="atrium-composer-wrap shrink-0 px-3 sm:px-6 pt-2 sm:pb-4"
+        style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
         <div className="mx-auto max-w-3xl">
           {agentHandles.length > 0 && (
             <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <span
-                className="text-[11px] shrink-0"
+                className="text-xs sm:text-[11px] shrink-0"
                 style={{ color: 'var(--text-muted)' }}
               >
                 Mention:
@@ -810,8 +947,10 @@ export function ChatPane({
                 <button
                   key={handle}
                   type="button"
+                  data-compact-touch=""
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertMention(handle)}
-                  className="rounded px-1.5 py-0.5 font-mono text-[11px] transition-opacity hover:opacity-80 cursor-pointer shrink-0"
+                  className="rounded px-2 py-1 sm:px-1.5 sm:py-0.5 font-mono text-xs sm:text-[11px] transition-opacity hover:opacity-80 cursor-pointer shrink-0"
                   style={{
                     backgroundColor: palette.bg,
                     color: palette.text,
@@ -832,7 +971,7 @@ export function ChatPane({
               : ''}
           </div>
           <div
-            className="rounded-xl border border-[var(--border-input)] transition-[border-color,box-shadow] focus-within:border-[var(--ring-focus)] focus-within:shadow-[0_0_0_1px_var(--ring-focus)]"
+            className="flex items-end gap-1.5 rounded-2xl border border-[var(--border-input)] p-1.5 sm:block sm:rounded-xl sm:p-0 transition-[border-color,box-shadow] focus-within:border-[var(--ring-focus)] focus-within:shadow-[0_0_0_1px_var(--ring-focus)]"
             style={{ backgroundColor: 'var(--bg-elevated)' }}
           >
             <label htmlFor="atrium-composer" className="sr-only">
@@ -841,23 +980,44 @@ export function ChatPane({
             <textarea
               id="atrium-composer"
               ref={textareaRef}
-              rows={2}
+              rows={1}
               value={composerValue}
               onChange={(e) => onComposerChange(e.target.value)}
               onKeyDown={handleKeyDown}
               enterKeyHint={isTouch ? 'enter' : 'send'}
               placeholder={`Message #${room?.slug ?? 'general'}`}
-              className="block w-full resize-none border-0 bg-transparent px-3.5 pt-2.5 pb-1.5 text-sm leading-relaxed focus:outline-none focus-visible:outline-none! placeholder:text-[var(--text-muted)]"
+              className="block min-h-[38px] sm:min-h-[56px] w-full flex-1 resize-none border-0 bg-transparent px-2.5 py-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-1.5 text-base sm:text-sm leading-snug sm:leading-relaxed focus:outline-none focus-visible:outline-none! placeholder:text-[var(--text-muted)]"
               style={{ color: 'var(--text-primary)' }}
             />
 
-            <div className="flex items-center justify-between px-3 pb-2 pt-1">
+            {/* Mobile inline Send button — stays on the same row as the textarea */}
+            <button
+              type="button"
+              data-compact-touch=""
+              onClick={() => void onSendMessage()}
+              disabled={!composerValue.trim() || sending}
+              aria-label={sending ? 'Sending message' : 'Send message'}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity disabled:opacity-40 cursor-pointer sm:hidden"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              {sending ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+              ) : (
+                <Send className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+
+            {/* Desktop footer bar */}
+            <div className="hidden sm:flex items-center justify-between px-3 pb-2 pt-1">
               <span
                 className="text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {!isTouch && (
-                  <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>
+                  <span>Enter to send · Shift+Enter for a new line</span>
                 )}
               </span>
 
@@ -879,5 +1039,95 @@ export function ChatPane({
         </div>
       </div>
     </main>
+  );
+}
+
+function RoomEditor({
+  room,
+  onSave,
+  onCancel,
+}: {
+  room: Room;
+  onSave: (patch: { name?: string; project_path?: string | null }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(room.name);
+  const [folder, setFolder] = useState(room.project_path ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fieldStyle = {
+    color: 'var(--text-primary)',
+    backgroundColor: 'var(--bg-elevated)',
+    border: '1px solid var(--border-input)',
+  };
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 px-3 py-2 text-xs sm:px-4"
+      style={{ borderBottom: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-panel)' }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onCancel();
+      }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const patch: { name?: string; project_path?: string | null } = {};
+        if (name.trim() && name.trim() !== room.name) patch.name = name.trim();
+        const nextFolder = folder.trim() || null;
+        if (nextFolder !== (room.project_path ?? null)) patch.project_path = nextFolder;
+        if (!Object.keys(patch).length) return onCancel();
+        setSaving(true);
+        setError(null);
+        try {
+          await onSave(patch);
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <label className="flex min-w-40 flex-1 flex-col gap-1">
+        <span style={{ color: 'var(--text-muted)' }}>Room name</span>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="rounded px-2 py-1 text-base sm:text-xs"
+          style={fieldStyle}
+        />
+      </label>
+      <label className="flex min-w-56 flex-[2] flex-col gap-1">
+        <span style={{ color: 'var(--text-muted)' }}>Project folder (blank for none)</span>
+        <input
+          value={folder}
+          onChange={(e) => setFolder(e.target.value)}
+          placeholder="/Users/you/Developer/project"
+          className="rounded px-2 py-1 font-mono text-base sm:text-xs"
+          style={fieldStyle}
+        />
+      </label>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded px-2.5 py-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded px-2.5 py-1 font-medium cursor-pointer disabled:opacity-60"
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      {error && (
+        <p className="w-full" style={{ color: '#ef4444' }} role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }

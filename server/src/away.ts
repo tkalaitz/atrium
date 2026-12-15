@@ -9,7 +9,7 @@ import { atriumEvents } from './events.js';
  */
 
 export const DEFAULT_AWAY_HOURS = 2;
-const MAX_AWAY_HOURS = 8; // hooks are configured with --max 28800 (8 h)
+const MAX_AWAY_HOURS = 8; // keep awake for at most 8 hours at a time
 
 export interface AwayState {
   enabled: boolean;
@@ -80,15 +80,6 @@ function apply(nextUntilMs: number | null): void {
 export function getAway(): AwayState {
   const on = untilMs !== null && untilMs > Date.now();
   return { enabled: on, until: on ? new Date(untilMs!).toISOString() : null };
-}
-
-export function isAway(): boolean {
-  return getAway().enabled;
-}
-
-/** Epoch ms when Away ends, or null. */
-export function awayUntilMs(): number | null {
-  return isAway() ? untilMs : null;
 }
 
 export function setAway(enabled: boolean, hours = DEFAULT_AWAY_HOURS): AwayState {

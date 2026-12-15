@@ -1,12 +1,16 @@
-"""Draws Atrium's macOS app icon from brand/icon-source.jpg on a rounded tile."""
-import sys
+"""Draws Atrium's macOS app icon from brand/icon-source.svg on a rounded tile."""
+import subprocess, sys, tempfile
 from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 out = sys.argv[1]
 S = 2048  # work at 2x, then downscale
-src = Image.open(ROOT / 'brand' / 'icon-source.jpg').convert('RGB')
+# Rasterize the SVG with macOS Quick Look at full working size.
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(['qlmanage', '-t', '-s', str(S), '-o', tmp, str(ROOT / 'brand' / 'icon-source.svg')],
+                   check=True, capture_output=True)
+    src = Image.open(Path(tmp) / 'icon-source.svg.png').convert('RGB')
 inset = int(S * 0.1)  # macOS icon grid: tile is ~80% of the canvas
 tile = S - 2 * inset
 art = src.resize((tile, tile), Image.LANCZOS)

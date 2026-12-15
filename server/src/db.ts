@@ -5,7 +5,7 @@ import { DB_PATH, SERVER_PORT } from './config.js';
 import { atriumEvents } from './events.js';
 import { parseMentions, slugifyRoomName } from './mentions.js';
 import { canonicalizeProjectPath, normalizePathKey } from './projects.js';
-import type { Message, Room, Task, TaskStatus, TurnDetails } from './types.js';
+import type { Message, Room, TurnDetails } from './types.js';
 
 export class NotFoundError extends Error {
   constructor(message: string) {
@@ -92,7 +92,7 @@ function seedDefaultRoomIfEmpty(): void {
     '## Current Goals',
     '- Align on architecture and boundaries in chat before editing files',
     '- Keep active decisions and open questions updated here via `update_plan`',
-    '- Break concrete work into claimable items in the **Tasks** tab',
+    '- Track concrete steps as `- [ ]` checkboxes here, or hand them off with `Handoff @claude:`, `@antigravity:`, or `@codex:`',
     '',
     '## Conventions',
     '- Agents declare their identity on the MCP URL (`?agent=<name>&role=<role>`)',
@@ -108,17 +108,21 @@ function seedDefaultRoomIfEmpty(): void {
   const roomId = Number(info.lastInsertRowid);
 
   const welcomeMessage = [
-    'Welcome to **Atrium** — your local third space for collaborating with MCP-compatible coding harnesses.',
+    'Welcome to **Atrium** — your local third space for collaborating with Claude Code, Google Antigravity, and Codex.',
     '',
-    '### Connect an agent',
+    '### Room agents (built in)',
+    'Mention `@claude`, `@antigravity`, `@codex`, or `@all` in any room to talk with background read-only agents in that project folder.',
+    '',
+    '### Connect working sessions over MCP',
     `Point any Streamable HTTP MCP client at \`http://localhost:${SERVER_PORT}/mcp\` with \`agent\` and \`role\` query parameters:`,
     '',
     '```text',
     `http://localhost:${SERVER_PORT}/mcp?agent=claude&role=implementer`,
     `http://localhost:${SERVER_PORT}/mcp?agent=antigravity&role=architect`,
+    `http://localhost:${SERVER_PORT}/mcp?agent=codex&role=reviewer`,
     '```',
     '',
-    'Open **Settings** in the left sidebar to copy a ready-to-paste JSON snippet for Claude Desktop, Claude Code, Google Antigravity, Cursor, or Codex. Once connected, ask your agent to call `read_messages("general")` and `get_plan("general")` to join the room.',
+    'Open **Settings & MCP** in the left sidebar to copy ready-to-paste snippets or the one-line connect prompt.',
   ].join('\n');
 
   db.prepare(`
@@ -367,6 +371,14 @@ export function updateRoomMetadata(
         ? canonicalizeProjectPath(patch.project_path.trim())
         : null
       : room.project_path;
+  if (nextProjectPath) {
+    const conflict = findRoomByProjectPath(nextProjectPath);
+    if (conflict && conflict.id !== room.id) {
+      throw new ValidationError(
+        `That project folder already belongs to room "#${conflict.slug}".`
+      );
+    }
+  }
   const now = new Date().toISOString();
 
   db.prepare(
@@ -387,13 +399,14 @@ export function deleteRoom(slug: string): void {
   atriumEvents.emit('room:deleted', { roomSlug: room.slug });
 }
 
-export function readMessages(
+export function readMessagesPage(
   roomSlug: string,
-  options?: { limit?: number; sinceId?: number }
-): Message[] {
+  options?: { limit?: number; sinceId?: number; beforeId?: number }
+): { messages: Message[]; has_more: boolean } {
   const room = requireRoom(roomSlug);
   const limit = Math.min(Math.max(options?.limit ?? 50, 1), 500);
   const sinceId = options?.sinceId;
+  const beforeId = options?.beforeId;
 
   if (sinceId !== undefined && Number.isFinite(sinceId) && sinceId > 0) {
     const rows = db
@@ -406,27 +419,52 @@ export function readMessages(
         LIMIT ?
       `
       )
-      .all(room.slug, room.id, sinceId, limit) as RawMessageRow[];
-    return rows.map(hydrateMessage);
+      .all(room.slug, room.id, sinceId, limit + 1) as RawMessageRow[];
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    return { messages: sliced.map(hydrateMessage), has_more: hasMore };
+  }
+
+  if (beforeId !== undefined && Number.isFinite(beforeId) && beforeId > 0) {
+    const rows = db
+      .prepare(
+        `
+        SELECT m.*, ? AS room_slug
+        FROM messages m
+        WHERE m.room_id = ? AND m.id < ?
+        ORDER BY m.id DESC
+        LIMIT ?
+      `
+      )
+      .all(room.slug, room.id, beforeId, limit + 1) as RawMessageRow[];
+    const hasMore = rows.length > limit;
+    const sliced = (hasMore ? rows.slice(0, limit) : rows).reverse();
+    return { messages: sliced.map(hydrateMessage), has_more: hasMore };
   }
 
   // Return the most recent `limit` messages in chronological order
   const rows = db
     .prepare(
       `
-      SELECT * FROM (
-        SELECT m.*, ? AS room_slug
-        FROM messages m
-        WHERE m.room_id = ?
-        ORDER BY m.id DESC
-        LIMIT ?
-      ) sub
-      ORDER BY sub.id ASC
+      SELECT m.*, ? AS room_slug
+      FROM messages m
+      WHERE m.room_id = ?
+      ORDER BY m.id DESC
+      LIMIT ?
     `
     )
-    .all(room.slug, room.id, limit) as RawMessageRow[];
+    .all(room.slug, room.id, limit + 1) as RawMessageRow[];
+  const hasMore = rows.length > limit;
+  const sliced = (hasMore ? rows.slice(0, limit) : rows).reverse();
 
-  return rows.map(hydrateMessage);
+  return { messages: sliced.map(hydrateMessage), has_more: hasMore };
+}
+
+export function readMessages(
+  roomSlug: string,
+  options?: { limit?: number; sinceId?: number; beforeId?: number }
+): Message[] {
+  return readMessagesPage(roomSlug, options).messages;
 }
 
 export function postMessage(input: {
@@ -542,181 +580,6 @@ export function updatePlan(
   return payload;
 }
 
-const VALID_STATUSES = new Set<TaskStatus>(['open', 'in_progress', 'done']);
-
-export function assertValidTaskStatus(status: string): TaskStatus {
-  if (!VALID_STATUSES.has(status as TaskStatus)) {
-    throw new ValidationError(
-      `Invalid task status "${status}". Expected open, in_progress, or done.`
-    );
-  }
-  return status as TaskStatus;
-}
-
-export function listTasks(roomSlug: string, status?: TaskStatus): Task[] {
-  const room = requireRoom(roomSlug);
-  if (status) {
-    assertValidTaskStatus(status);
-    return db
-      .prepare(
-        `
-        SELECT t.*, ? AS room_slug
-        FROM tasks t
-        WHERE t.room_id = ? AND t.status = ?
-        ORDER BY t.id ASC
-      `
-      )
-      .all(room.slug, room.id, status) as Task[];
-  }
-
-  return db
-    .prepare(
-      `
-      SELECT t.*, ? AS room_slug
-      FROM tasks t
-      WHERE t.room_id = ?
-      ORDER BY
-        CASE t.status
-          WHEN 'in_progress' THEN 0
-          WHEN 'open' THEN 1
-          WHEN 'done' THEN 2
-          ELSE 3
-        END,
-        t.id ASC
-    `
-    )
-    .all(room.slug, room.id) as Task[];
-}
-
-export function createTask(input: {
-  roomSlug: string;
-  title: string;
-  description?: string;
-  status?: TaskStatus;
-  assignee?: string | null;
-  createdBy: string;
-}): Task {
-  const room = requireRoom(input.roomSlug);
-  const title = input.title.trim();
-  if (!title) {
-    throw new ValidationError('Task title is required.');
-  }
-
-  const status = input.status ? assertValidTaskStatus(input.status) : 'open';
-  const description = (input.description ?? '').trim();
-  const assignee = input.assignee?.trim() || null;
-  const createdBy = input.createdBy.trim() || 'human';
-  const now = new Date().toISOString();
-
-  const info = db
-    .prepare(
-      `
-      INSERT INTO tasks (room_id, title, description, status, assignee, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `
-    )
-    .run(room.id, title, description, status, assignee, createdBy, now, now);
-
-  db.prepare('UPDATE rooms SET updated_at = ? WHERE id = ?').run(now, room.id);
-
-  const task = db
-    .prepare('SELECT t.*, ? AS room_slug FROM tasks t WHERE t.id = ?')
-    .get(room.slug, Number(info.lastInsertRowid)) as Task;
-
-  atriumEvents.emit('task:created', { roomSlug: room.slug, task });
-  return task;
-}
-
-export function updateTask(
-  roomSlug: string,
-  taskId: number,
-  patch: {
-    title?: string;
-    description?: string;
-    status?: TaskStatus;
-    assignee?: string | null;
-  }
-): Task {
-  const room = requireRoom(roomSlug);
-  const existing = db
-    .prepare('SELECT * FROM tasks WHERE id = ? AND room_id = ?')
-    .get(taskId, room.id) as Task | undefined;
-
-  if (!existing) {
-    throw new NotFoundError(`Task #${taskId} not found in room "${room.slug}".`);
-  }
-
-  const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
-  if (!nextTitle) {
-    throw new ValidationError('Task title cannot be empty.');
-  }
-
-  const nextDescription =
-    patch.description !== undefined ? patch.description.trim() : existing.description;
-  const nextStatus =
-    patch.status !== undefined
-      ? assertValidTaskStatus(patch.status)
-      : existing.status;
-  const nextAssignee =
-    patch.assignee !== undefined
-      ? patch.assignee?.trim() || null
-      : existing.assignee;
-  const now = new Date().toISOString();
-
-  db.prepare(
-    `
-    UPDATE tasks
-    SET title = ?, description = ?, status = ?, assignee = ?, updated_at = ?
-    WHERE id = ? AND room_id = ?
-  `
-  ).run(
-    nextTitle,
-    nextDescription,
-    nextStatus,
-    nextAssignee,
-    now,
-    taskId,
-    room.id
-  );
-
-  db.prepare('UPDATE rooms SET updated_at = ? WHERE id = ?').run(now, room.id);
-
-  const updated = db
-    .prepare('SELECT t.*, ? AS room_slug FROM tasks t WHERE t.id = ?')
-    .get(room.slug, taskId) as Task;
-
-  atriumEvents.emit('task:updated', { roomSlug: room.slug, task: updated });
-  return updated;
-}
-
-export function claimTaskForAgent(input: {
-  roomSlug: string;
-  taskId: number;
-  agentName: string;
-  status?: TaskStatus;
-}): Task {
-  const targetStatus = input.status
-    ? assertValidTaskStatus(input.status)
-    : 'in_progress';
-  return updateTask(input.roomSlug, input.taskId, {
-    status: targetStatus,
-    assignee: input.agentName.trim() || 'unknown-agent',
-  });
-}
-
-export function deleteTask(roomSlug: string, taskId: number): void {
-  const room = requireRoom(roomSlug);
-  const info = db
-    .prepare('DELETE FROM tasks WHERE id = ? AND room_id = ?')
-    .run(taskId, room.id);
-
-  if (info.changes === 0) {
-    throw new NotFoundError(`Task #${taskId} not found in room "${room.slug}".`);
-  }
-
-  atriumEvents.emit('task:deleted', { roomSlug: room.slug, taskId });
-}
-
 export function getRoomContributors(roomSlug: string): string[] {
   const room = requireRoom(roomSlug);
   const messageSenders = db
@@ -821,22 +684,8 @@ export function getRecentActivityParticipants(roomSlug?: string): Array<{
 // Agent inbox: per-agent read cursors so hooks can deliver only unseen messages
 // ---------------------------------------------------------------------------
 
-/** How many recent messages a first check (no cursor yet) delivers as context. */
-const FIRST_CHECK_BACKLOG = 10;
-/** Upper bound on messages delivered in one inbox check. */
-const INBOX_MAX_MESSAGES = 30;
-
 function cursorKey(agentName: string): string {
   return agentName.trim().toLowerCase() || 'unknown-agent';
-}
-
-function getCursor(agentName: string, roomId: number): number | null {
-  const row = db
-    .prepare(
-      'SELECT last_seen_id FROM agent_cursors WHERE agent_name = ? AND room_id = ?'
-    )
-    .get(cursorKey(agentName), roomId) as { last_seen_id: number } | undefined;
-  return row ? row.last_seen_id : null;
 }
 
 /** Moves an agent's read cursor forward (never backward). */
@@ -856,95 +705,4 @@ export function advanceCursor(
       updated_at = excluded.updated_at
   `
   ).run(cursorKey(agentName), room.id, messageId, new Date().toISOString());
-}
-
-export interface InboxResult {
-  room: Room;
-  /** True when this agent had never checked this room before. */
-  first_check: boolean;
-  /** Messages from others the agent hasn't seen, oldest first. */
-  messages: Message[];
-  /** IDs of delivered messages that @mention this agent (or @all / @everyone). */
-  mentioned_ids: number[];
-  /** Unseen messages left over because of INBOX_MAX_MESSAGES. */
-  remaining: number;
-}
-
-/**
- * Returns messages in a room this agent hasn't seen (excluding its own) and,
- * unless `peek` is set, marks them as seen.
- */
-export function checkInbox(input: {
-  agentName: string;
-  roomSlug: string;
-  peek?: boolean;
-}): InboxResult {
-  const room = requireRoom(input.roomSlug);
-  const me = cursorKey(input.agentName);
-  const cursor = getCursor(me, room.id);
-  const firstCheck = cursor === null;
-
-  let rows: RawMessageRow[];
-  let remaining = 0;
-
-  if (firstCheck) {
-    rows = (
-      db
-        .prepare(
-          `
-          SELECT m.*, ? AS room_slug FROM messages m
-          WHERE m.room_id = ? AND LOWER(m.sender_name) != ?
-          ORDER BY m.id DESC LIMIT ?
-        `
-        )
-        .all(room.slug, room.id, me, FIRST_CHECK_BACKLOG) as RawMessageRow[]
-    ).reverse();
-  } else {
-    rows = db
-      .prepare(
-        `
-        SELECT m.*, ? AS room_slug FROM messages m
-        WHERE m.room_id = ? AND m.id > ? AND LOWER(m.sender_name) != ?
-        ORDER BY m.id ASC LIMIT ?
-      `
-      )
-      .all(room.slug, room.id, cursor, me, INBOX_MAX_MESSAGES + 1) as RawMessageRow[];
-    if (rows.length > INBOX_MAX_MESSAGES) {
-      const countRow = db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM messages
-           WHERE room_id = ? AND id > ? AND LOWER(sender_name) != ?`
-        )
-        .get(room.id, cursor, me) as { n: number };
-      rows = rows.slice(0, INBOX_MAX_MESSAGES);
-      remaining = countRow.n - rows.length;
-    }
-  }
-
-  const messages = rows.map(hydrateMessage);
-  const myHandles = new Set([`@${me}`, '@all', '@everyone']);
-  const mentionedIds = messages
-    .filter((m) => m.mentions.some((h) => myHandles.has(h.toLowerCase())))
-    .map((m) => m.id);
-
-  if (!input.peek) {
-    // Advance to the last delivered message; if nothing was cut off, skip past
-    // everything (including the agent's own messages) up to the room's latest id.
-    let target = messages.length ? messages[messages.length - 1]!.id : 0;
-    if (remaining === 0) {
-      const latest = db
-        .prepare('SELECT MAX(id) AS id FROM messages WHERE room_id = ?')
-        .get(room.id) as { id: number | null };
-      target = Math.max(target, latest.id ?? 0);
-    }
-    if (target > 0) advanceCursor(me, room.slug, target);
-  }
-
-  return {
-    room,
-    first_check: firstCheck,
-    messages,
-    mentioned_ids: mentionedIds,
-    remaining,
-  };
 }

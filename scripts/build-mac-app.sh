@@ -8,12 +8,19 @@ BUILD="$REPO/desktop/build"
 APP="$BUILD/Atrium.app"
 rm -rf "$BUILD" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# The server's port: PORT from .env, else 3333. Baked into Info.plist.
+PORT=3333
+if [[ -f "$REPO/.env" ]]; then
+  p="$(grep -E '^[[:space:]]*PORT[[:space:]]*=' "$REPO/.env" | tail -1 | cut -d= -f2- | tr -d "[:space:]\"'")"
+  [[ "$p" =~ ^[0-9]+$ ]] && PORT="$p"
+fi
+
 swiftc -O -o "$APP/Contents/MacOS/Atrium" "$REPO/desktop/AtriumApp.swift" \
   -framework AppKit -framework WebKit
 
 # Icon: 1024px master -> .icns. The file name carries a hash of the icon, so
 # when the icon changes macOS sees a new file and drops its cached copy.
-ICON_NAME="Atrium-$(shasum "$REPO/brand/icon-source.jpg" | cut -c1-8)"
+ICON_NAME="Atrium-$(shasum "$REPO/brand/icon-source.svg" | cut -c1-8)"
 ICONSET="$BUILD/Atrium.iconset"
 mkdir -p "$ICONSET"
 python3 "$REPO/desktop/make_icon.py" "$BUILD/icon-1024.png"
@@ -39,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>AtriumPort</key><string>$PORT</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

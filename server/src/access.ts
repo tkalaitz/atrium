@@ -22,18 +22,38 @@ import { ALLOW_NONLOCAL } from './config.js';
  */
 
 const DEV_ORIGIN_HOSTS = new Set(['localhost:5173', '127.0.0.1:5173']);
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-function originAllowed(req: IncomingMessage): boolean {
+function hostnameOf(rawHost: string): string {
+  if (!rawHost) return '';
+  try {
+    return new URL(`http://${rawHost}`).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isDevOriginAllowed(host: string): boolean {
+  return process.env.NODE_ENV !== 'production' && DEV_ORIGIN_HOSTS.has(host);
+}
+
+function originAllowed(req: IncomingMessage, proxied: boolean): boolean {
   const origin = header(req, 'Origin');
   if (!origin) return true;
   let host: string;
+  let hostname: string;
   try {
-    host = new URL(origin).host.toLowerCase();
+    const parsed = new URL(origin);
+    host = parsed.host.toLowerCase();
+    hostname = parsed.hostname.toLowerCase();
   } catch {
     return false;
   }
   const own = [header(req, 'Host'), header(req, 'X-Forwarded-Host')].map((h) => h.toLowerCase()).filter(Boolean);
-  return own.includes(host) || DEV_ORIGIN_HOSTS.has(host);
+  if (!proxied && !ALLOW_NONLOCAL) {
+    return (LOCAL_HOSTNAMES.has(hostname) && own.includes(host)) || isDevOriginAllowed(host);
+  }
+  return own.includes(host) || isDevOriginAllowed(host);
 }
 
 function allowedLogins(): Set<string> {
@@ -63,15 +83,22 @@ export function decideAccess(req: IncomingMessage): AccessDecision {
   if (!isLoopback(req.socket.remoteAddress) && !ALLOW_NONLOCAL) {
     return { allowed: false, reason: 'not from this machine' };
   }
-  if (!originAllowed(req)) {
-    return { allowed: false, reason: `cross-site request from ${header(req, 'Origin')}` };
-  }
   const login = header(req, 'Tailscale-User-Login').toLowerCase();
   const proxied =
     Boolean(login) ||
     Boolean(header(req, 'X-Forwarded-For')) ||
     Boolean(header(req, 'Forwarded')) ||
     Boolean(header(req, 'Tailscale-Headers-Info'));
+
+  if (!proxied && !ALLOW_NONLOCAL) {
+    const reqHost = header(req, 'Host');
+    if (!LOCAL_HOSTNAMES.has(hostnameOf(reqHost))) {
+      return { allowed: false, reason: `non-local Host header ${reqHost || '(empty)'}` };
+    }
+  }
+  if (!originAllowed(req, proxied)) {
+    return { allowed: false, reason: `cross-site request from ${header(req, 'Origin')}` };
+  }
 
   if (!proxied) return { allowed: true, reason: 'local' };
   if (login && allowedLogins().has(login)) {

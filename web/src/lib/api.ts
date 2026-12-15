@@ -90,7 +90,20 @@ export const api = {
     return requestJson(`/api/handoffs/${id}`, { method: 'DELETE' });
   },
 
-  getWorking(): Promise<{ working: Record<string, string[]> }> {
+  stopAgent(roomSlug: string, agent: string): Promise<{ stopped: boolean }> {
+    return requestJson(`/api/rooms/${encodeURIComponent(roomSlug)}/agents/${encodeURIComponent(agent)}/stop`, {
+      method: 'POST',
+    });
+  },
+
+  updateRoom(slug: string, patch: { name?: string; project_path?: string | null }): Promise<{ room: Room }> {
+    return requestJson<{ room: Room }>(`/api/rooms/${encodeURIComponent(slug)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  getWorking(): Promise<{ working: Record<string, string[]>; since?: Record<string, Record<string, string>> }> {
     return requestJson('/api/working');
   },
 
@@ -148,10 +161,12 @@ export const api = {
 
   getMessages(
     slug: string,
-    limit = 150
-  ): Promise<{ room_slug: string; messages: Message[] }> {
-    return requestJson<{ room_slug: string; messages: Message[] }>(
-      `/api/rooms/${encodeURIComponent(slug)}/messages?limit=${limit}`
+    limit = 150,
+    beforeId?: number
+  ): Promise<{ room_slug: string; messages: Message[]; has_more?: boolean }> {
+    const before = beforeId ? `&before_id=${beforeId}` : '';
+    return requestJson<{ room_slug: string; messages: Message[]; has_more?: boolean }>(
+      `/api/rooms/${encodeURIComponent(slug)}/messages?limit=${limit}${before}`
     );
   },
 
