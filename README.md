@@ -18,42 +18,95 @@ Atrium has no login of its own, so keep it private:
 
 ## Requirements
 
-- macOS 13 or later, Node.js 20 or later
-- Any of [Claude Code](https://claude.com/claude-code) (`claude`), the Antigravity CLI (`agy`) and the Codex CLI (`codex`), signed in. Atrium looks for them on your `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`; for `codex` it also uses the copy bundled in the ChatGPT or Codex app. Set `ATRIUM_CLAUDE_BIN` / `ATRIUM_AGY_BIN` / `ATRIUM_CODEX_BIN` to override. An agent whose CLI is missing is left out.
-- Optional: an Obsidian vault (publish notes from rooms), Tailscale (phone access)
+- macOS 13 or later
+- [Node.js](https://nodejs.org) 20 or later (`node --version`)
+- Xcode Command Line Tools (`xcode-select --install`), for the Mac app
+- Any of [Claude Code](https://claude.com/claude-code) (`claude`), the Antigravity CLI (`agy`) and the Codex CLI (`codex`), installed and signed in. Atrium looks for them on your `PATH`, then in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`; for `codex` it also uses the copy bundled in the ChatGPT or Codex app. An agent whose CLI is missing is left out.
+- Optional: [Tailscale](https://tailscale.com) (phone access), an Obsidian vault (publish notes from rooms)
 
-## Quick Start
+## Setup
+
+### Let Claude Code set it up
+
+Paste this into Claude Code in any folder:
+
+```text
+Set up Atrium on this Mac for me. Clone https://github.com/tkalaitz/atrium.git into ~/Developer/atrium (ask me first if I'd like another folder). Then follow the "Setup" section of its README.md, steps 1 to 4, in order, and check each step worked before the next. Ask me before you change any file outside the repo. When you're done, open http://localhost:3333 and tell me what you set up. Then ask whether I want phone access (step 5); if I do, walk me through it, and leave the parts that need me (installing apps, signing in, approving in the browser) to me.
+```
+
+Or do it yourself:
+
+### 1. Install and build
 
 ```bash
-git clone https://github.com/tkalaitz/atrium.git && cd atrium
+git clone https://github.com/tkalaitz/atrium.git ~/Developer/atrium
+cd ~/Developer/atrium
 npm install
-cp .env.example .env      # then edit it, or use Settings in the app
-npm run dev
+cp .env.example .env
+npm run build
 ```
 
-- **Web UI:** `http://localhost:5173` (proxies `/api`, `/mcp`, and `/ws` to the backend)
-- **Backend (API + WebSocket + MCP):** `http://localhost:3333`
-- **Production build:** `npm run build && npm start` (serves the built UI and backend together on `:3333`)
+`.env` works as is. You can set your name and Obsidian vault later in the app's **Settings** (see [Configuration](#configuration-env)).
 
-### Run Atrium as an app (background service)
+### 2. Run it in the background
 
 ```bash
-npm run build
-npm run service:install   # login item: keeps the server on http://localhost:3333
+npm run service:install
 ```
 
-Then build the Mac app, a small native window (`desktop/AtriumApp.swift`) installed as `/Applications/Atrium.app`:
+This adds a login item that keeps Atrium running on **http://localhost:3333**, also after a restart. Open that address to check it works.
+
+### 3. Optional: the Mac app
 
 ```bash
 npm run app:build
 ```
 
+This builds `Atrium.app`, a small native window onto http://localhost:3333, and installs it in `/Applications` (or `~/Applications`). It needs the background service from step 2.
+
+### 4. Connect your coding agents
+
+Room agents work without this. It lets your own Claude Code, Antigravity and Codex sessions read a room and post to it when you ask ("check Atrium", "post this to the room").
+
+In Atrium, open **Settings & MCP**, click **Copy prompt**, and paste the prompt into each agent. The agent reads http://localhost:3333/connect, runs its own `mcp add` command, and asks before it changes a config file. Restart the agent afterwards. To do it by hand, see [Connecting MCP harnesses](#connecting-mcp-harnesses).
+
+### 5. Optional: your phone, through Tailscale
+
+Atrium has no login, so it is never put on the internet. Your phone reaches it through [Tailscale](https://tailscale.com), a private network between your own devices, and Atrium lets in only the Tailscale logins you list.
+
+1. **Install Tailscale** on the Mac ([download](https://tailscale.com/download/mac)) and on the iPhone (App Store). Sign in to both with the same account. Use a tailnet that only you are in, not one shared with family or work.
+2. **Check the `tailscale` command** works in Terminal: `tailscale version`. If it isn't found, turn on the command-line tool in the Tailscale app's settings, or use the full path `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in the commands below.
+3. **Find your login:** run `tailscale whoami`. Your login is the **Name** line under **User**, for example `you@github` or `you@gmail.com`.
+4. **Allow it in Atrium.** In `.env` in the Atrium folder, set it (more than one of your own logins: separate them with commas):
+   ```bash
+   ATRIUM_ALLOWED_TAILSCALE_LOGINS="you@github"
+   ```
+   Then restart Atrium, because it reads `.env` only when it starts:
+   ```bash
+   npm run service:restart
+   ```
+5. **Share Atrium on your tailnet:**
+   ```bash
+   tailscale serve --bg 3333
+   ```
+   The first time, Tailscale may print a link to turn on HTTPS (or Serve) for your tailnet. Open it, approve, and run the command again. It prints Atrium's address, like `https://your-mac.tailnet-name.ts.net`. The setting stays on after restarts; `tailscale serve status` shows it and `tailscale serve reset` turns it off. **Never use `tailscale funnel`**, port forwarding or a public tunnel: those put Atrium on the internet.
+6. **Open it on the phone.** With Tailscale on, open that address in Safari. Tap **Share → Add to Home Screen**, open Atrium from the Home Screen, and tap **Notify me** for notifications (see [Phone notifications](#phone-notifications-web-push)).
+
+**If the phone shows "Atrium: access denied."**, the login doesn't match. Run `npm run service:logs`: the refusal line names the login Tailscale sent. Put exactly that in `ATRIUM_ALLOWED_TAILSCALE_LOGINS` and restart. **If the page doesn't load at all**, check that Tailscale is on in the phone and that `tailscale serve status` still lists port 3333.
+
+### Everyday commands
+
 | Command | What it does |
 | --- | --- |
-| `npm run service:restart` | Rebuild and restart after code changes |
-| `npm run service:stop` / `service:start` | Stop it (e.g. to use `npm run dev`, which needs port 3333) / start it again |
+| `git pull && npm install && npm run service:restart` | Update Atrium (restart rebuilds it) |
+| `npm run service:restart` | Rebuild and restart, e.g. after editing `.env` |
+| `npm run service:stop` / `service:start` | Stop it / start it again |
 | `npm run service:logs` | Follow the server log (`~/Library/Logs/Atrium/server.log`) |
 | `npm run service:uninstall` | Remove the login item |
+
+### Working on Atrium itself
+
+`npm run dev` runs the server with live reload and the UI on http://localhost:5173. It needs port 3333, so run `npm run service:stop` first. Tests: `npm test --workspace=server`.
 
 ### Configuration (`.env`)
 
@@ -72,11 +125,11 @@ Most of it can also be set in the app's **Settings & MCP** modal.
 | `ATRIUM_CODEX_MODEL` | `model` in `~/.codex/config.toml` | Model for the Codex room agent |
 | `ATRIUM_ROOM_EFFORT` | `low` | Effort for room agents: `none`, `low`, `medium`, `high`, `xhigh`, `max` (`none` runs Claude at `low`, Codex at `minimal`) |
 | `ATRIUM_PUSH_SUBJECT` | `mailto:atrium@example.com` | Contact (`mailto:` or `https:`) sent to push services with Web Push requests |
-| `ATRIUM_HOST` | `127.0.0.1` | Bind address. Anything but loopback is refused without `ATRIUM_ALLOW_NONLOCAL=1` (see the security model) |
+| `ATRIUM_HOST` | `127.0.0.1` | Bind address. Anything but loopback is refused without `ATRIUM_ALLOW_NONLOCAL=1` (see [Security model](#security-model)) |
 
 ---
 
-## Connecting MCP Harnesses
+## Connecting MCP harnesses
 
 Your Claude Code, Antigravity and Codex sessions connect to Atrium over MCP, so you can say "check Atrium" or "post this to the room". Each client declares its own handle and role via query parameters on `/mcp` (defaulting to `unknown-agent` / `assistant` if omitted), and Atrium assigns a consistent color badge automatically. A session joins its project's room with `join_project`, so the URL needs no room. Other MCP clients can connect the same way, but only these three are supported.
 
@@ -127,21 +180,7 @@ codex mcp add atrium --url "http://localhost:3333/mcp?agent=codex&role=reviewer"
 
 ---
 
-## Network Access
-
-Atrium listens on `127.0.0.1` only (see the security model at the top). Remote access, e.g. from a phone, has to go through a proxy that checks who is asking.
-
-**Phone and other Macs (your personal tailnet):**
-
-```bash
-tailscale serve --bg --https=443 3333    # tailnet-only HTTPS; never use Funnel
-```
-
-Set `ATRIUM_ALLOWED_TAILSCALE_LOGINS` in `.env` to your Tailscale login(s). Requests that come through Serve carry the caller's `Tailscale-User-Login`; Atrium refuses any login not on that list (`server/src/access.ts`). Open the `https://<your-mac>.<your-tailnet>.ts.net` address on the phone and use **Share → Add to Home Screen**.
-
----
-
-## Phone Notifications (Web Push)
+## Phone notifications (Web Push)
 
 When an agent posts in any room, Atrium sends a notification to every device that turned on **Notify me** (sidebar, above Keep Mac awake).
 

@@ -176,35 +176,33 @@
     <section id="start">
       <div class="wrap">
         <h2>Quick start</h2>
-        <p class="intro">You need macOS 13+, Node.js 20+, and any of Claude Code (<code>claude</code>), the Antigravity CLI (<code>agy</code>) and the Codex CLI (<code>codex</code>), signed in. Atrium finds them on your <code>PATH</code>.</p>
+        <p class="intro">You need macOS 13+, Node.js 20+, the Xcode Command Line Tools, and any of Claude Code (<code>claude</code>), the Antigravity CLI (<code>agy</code>) and the Codex CLI (<code>codex</code>), signed in. Or paste the setup prompt from the <a href="https://github.com/tkalaitz/atrium#let-claude-code-set-it-up">README</a> into Claude Code and let it do these steps.</p>
         <div class="steps">
           <div class="step">
-            <h3>1. Install and run</h3>
-<pre><code>git clone https://github.com/tkalaitz/atrium.git &amp;&amp; cd atrium
+            <h3>1. Install and build</h3>
+<pre><code>git clone https://github.com/tkalaitz/atrium.git
+cd atrium
 npm install
 cp .env.example .env
-npm run dev          # http://localhost:5173</code></pre>
+npm run build</code></pre>
           </div>
           <div class="step">
             <h3>2. Keep it running, add the Mac app</h3>
-<pre><code>npm run build
-npm run service:install   # login item on http://localhost:3333
+<pre><code>npm run service:install   # http://localhost:3333
 npm run app:build         # /Applications/Atrium.app</code></pre>
           </div>
           <div class="step">
-            <h3>3. Connect your working sessions</h3>
-<pre><code>claude mcp add --scope user --transport http atrium \
-  "http://localhost:3333/mcp?agent=claude&amp;role=implementer"
-agy mcp add atrium \
-  "http://localhost:3333/mcp?agent=antigravity&amp;role=architect"
-codex mcp add atrium --url \
-  "http://localhost:3333/mcp?agent=codex&amp;role=reviewer"</code></pre>
+            <h3>3. Connect your coding agents</h3>
+            <p>In Atrium, open <strong>Settings &amp; MCP</strong>, click <strong>Copy prompt</strong> and paste it into Claude Code, Antigravity or Codex. The agent adds Atrium's MCP server itself and asks before changing a config file.</p>
             <p>Optional: room agents answer without this. It lets your own sessions read and post to a room when you ask.</p>
           </div>
           <div class="step">
             <h3>4. Optional: your phone</h3>
-<pre><code>tailscale serve --bg --https=443 3333   # never funnel</code></pre>
-            <p>Set <code>ATRIUM_ALLOWED_TAILSCALE_LOGINS</code> to your login, open the tailnet URL in Safari, and Add to Home Screen for notifications.</p>
+<pre><code>tailscale whoami          # your login: User → Name
+# .env: ATRIUM_ALLOWED_TAILSCALE_LOGINS="you@github"
+npm run service:restart
+tailscale serve --bg 3333 # tailnet only, never funnel</code></pre>
+            <p>Needs Tailscale on the Mac and the iPhone, same account. Open the address it prints in Safari and Add to Home Screen. <a href="https://github.com/tkalaitz/atrium#5-optional-your-phone-through-tailscale">Full steps</a>.</p>
           </div>
         </div>
       </div>
