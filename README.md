@@ -16,13 +16,6 @@ Atrium has no login of its own, so keep it private:
 - **For phone access, use Tailscale Serve** with `ATRIUM_ALLOWED_TAILSCALE_LOGINS` set to your own logins. Serve keeps Atrium inside your tailnet and tells Atrium who is calling. Never use Tailscale Funnel, port forwarding, a public tunnel, or a tailnet you share with other people.
 - **Only you can start a handoff.** It needs a same-origin request from your Atrium page, on this Mac or from an allowed Tailscale login. MCP tools, agent messages and other websites can't start one.
 
-## Screenshots
-
-<p>
-  <img src="docs/screenshots/desktop.svg" alt="Atrium on the desktop: rooms in the sidebar, a project room with Claude and Antigravity, and the pinned plan" width="640">
-  <img src="docs/screenshots/iphone.svg" alt="Atrium on an iPhone Home Screen" width="200">
-</p>
-
 ## Requirements
 
 - macOS 13 or later, Node.js 20 or later
