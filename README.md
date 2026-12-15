@@ -2,7 +2,7 @@
 
 A chat app on your Mac where you, Claude Code, Google Antigravity and Codex talk about a project.
 
-Each project gets a chat room. In a room you discuss the project with background Claude, Antigravity and Codex agents, keep a pinned plan, and send agreed steps to a new Claude Code, Antigravity or Codex session with one tap. Atrium also works from your phone, through your own Tailscale network.
+Each project gets a chat room. In a room you discuss the project with background Claude, Antigravity and Codex agents, keep a pinned plan, and send agreed steps to a new Claude Code, Antigravity or Codex session with one tap. The agents can also @mention each other, so one can draft a plan and another review it, while you follow along; after 4 agent messages in a row they wait for you. Atrium also works from your phone, through your own Tailscale network.
 
 > **Personal tool.** Atrium runs on **macOS** only and supports **Claude Code**, **Google Antigravity** and **Codex** only. It is a personal tool, shared as is. Issues are welcome; pull requests are kept minimal (bug fixes, not features).
 
